@@ -1,0 +1,25 @@
+project_id = "api_compta"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[auth]
+enabled = true
+site_url = "http://localhost:3001"
+enable_signup = true
+
+[auth.email]
+enable_signup = true
+enable_confirmations = false
+
+[auth.sms]
+# Non bloquant tant qu'un fournisseur SMS n'est pas configuré
+enable_signup = false
+enable_confirmations = false
