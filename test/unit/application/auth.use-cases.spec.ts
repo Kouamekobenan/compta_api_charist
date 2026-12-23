@@ -21,13 +21,17 @@ const MOCK_SESSION: AuthSession = {
     phone: null,
     fullName: 'Awa Koné',
     aal: 'aal1',
+    factorId: null,
   },
 };
 
 function createUseCases(smsEnabled: boolean) {
   const mocks = {
     registerWithEmail: vi.fn().mockResolvedValue(MOCK_SESSION),
+    createConfirmedUserWithPin: vi.fn().mockResolvedValue(MOCK_SESSION),
     loginWithPin: vi.fn().mockResolvedValue(MOCK_SESSION),
+    changePin: vi.fn().mockResolvedValue(undefined),
+    resetPinWithEmailOtp: vi.fn().mockResolvedValue(MOCK_SESSION),
     requestEmailOtp: vi.fn().mockResolvedValue(undefined),
     verifyEmailOtp: vi.fn().mockResolvedValue(MOCK_SESSION),
     requestSmsOtp: vi.fn().mockResolvedValue(undefined),
@@ -44,7 +48,10 @@ function createUseCases(smsEnabled: boolean) {
   const authPort: AuthPort = {
     isSmsOtpEnabled: () => smsEnabled,
     registerWithEmail: mocks.registerWithEmail,
+    createConfirmedUserWithPin: mocks.createConfirmedUserWithPin,
     loginWithPin: mocks.loginWithPin,
+    changePin: mocks.changePin,
+    resetPinWithEmailOtp: mocks.resetPinWithEmailOtp,
     requestEmailOtp: mocks.requestEmailOtp,
     verifyEmailOtp: mocks.verifyEmailOtp,
     requestSmsOtp: mocks.requestSmsOtp,
@@ -153,5 +160,69 @@ describe('AuthUseCases (Email + PIN 5 chiffres + Email OTP + SMS OTP non bloquan
     const res = await useCases.requestSmsOtp('+225 07 01 02 03 04');
     expect(res).toEqual({ sent: true, channel: 'sms' });
     expect(mocks.requestSmsOtp).toHaveBeenCalledWith('+2250701020304');
+  });
+
+  it('autorise verifyMfa sans factorId (résolution automatique du facteur TOTP actif)', async () => {
+    const { useCases, mocks } = createUseCases(false);
+    mocks.verifyTotpMfa.mockResolvedValue({
+      ...MOCK_SESSION,
+      user: { ...MOCK_SESSION.user, aal: 'aal2', factorId: 'factor-uuid-1' },
+    });
+
+    const session = await useCases.verifyMfa('jwt-aal1', '654321');
+    expect(mocks.verifyTotpMfa).toHaveBeenCalledWith(
+      'jwt-aal1',
+      '654321',
+      undefined,
+    );
+    expect(session.user.aal).toBe('aal2');
+    expect(session.user.factorId).toBe('factor-uuid-1');
+  });
+
+  it('permet de changer son code PIN avec un nouveau PIN fort et refuse un PIN faible ou identique', async () => {
+    const { useCases, mocks } = createUseCases(false);
+
+    await expect(
+      useCases.changePin(MOCK_SESSION.user.id, 'client@entreprise.ci', '12345', '00000'),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+    await expect(
+      useCases.changePin(MOCK_SESSION.user.id, 'client@entreprise.ci', '48291', '48291'),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+    const res = await useCases.changePin(
+      MOCK_SESSION.user.id,
+      'client@entreprise.ci',
+      '12345',
+      '48291',
+    );
+    expect(res).toEqual({ changed: true });
+    expect(mocks.changePin).toHaveBeenCalledWith(
+      expect.objectContaining({ currentPin: '12345', newPin: '48291' }),
+    );
+  });
+
+  it('permet de réinitialiser un PIN oublié via Email OTP avec validation PIN fort', async () => {
+    const { useCases, mocks } = createUseCases(false);
+
+    await expect(
+      useCases.resetPinWithEmailOtp({
+        email: 'client@entreprise.ci',
+        otpToken: '123456',
+        newPin: '12345',
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+    const session = await useCases.resetPinWithEmailOtp({
+      email: 'client@entreprise.ci',
+      otpToken: '123456',
+      newPin: '73915',
+    });
+    expect(session.accessToken).toBe('jwt-access');
+    expect(mocks.resetPinWithEmailOtp).toHaveBeenCalledWith({
+      email: 'client@entreprise.ci',
+      otpToken: '123456',
+      newPin: '73915',
+    });
   });
 });

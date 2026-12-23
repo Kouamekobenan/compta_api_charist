@@ -64,6 +64,12 @@ export function renderEmailTemplate(
         text: `Facture ${str('invoiceNumber')} d'un montant de ${str('totalXof')} XOF.`,
         html: `<p>Facture <strong>${str('invoiceNumber')}</strong> d'un montant de <strong>${str('totalXof')} XOF</strong>.</p>`,
       };
+    case 'invitation_membre':
+      return {
+        subject: `Invitation à rejoindre ${str('organizationName', 'une entreprise')} sur SMT`,
+        text: `Vous êtes invité(e) en tant que ${str('role')} sur ${str('organizationName')}. Acceptez votre invitation ici : ${str('invitationUrl')}`,
+        html: `<p>Vous êtes invité(e) en tant que <strong>${str('role')}</strong> sur <strong>${str('organizationName')}</strong>.</p><p><a href="${str('invitationUrl')}">Accepter l'invitation</a> (valable 7 jours).</p>`,
+      };
   }
 }
 

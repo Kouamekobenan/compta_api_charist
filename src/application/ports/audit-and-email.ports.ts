@@ -28,7 +28,8 @@ export type EmailTemplateKey =
   | 'abonnement_expire'
   | 'suspension'
   | 'reactivation'
-  | 'facture';
+  | 'facture'
+  | 'invitation_membre';
 
 export interface EnqueueEmailInput {
   organizationId?: string | null;

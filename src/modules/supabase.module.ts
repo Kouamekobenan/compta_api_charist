@@ -4,6 +4,7 @@ import {
   AUDIT_LOG_REPOSITORY_PORT,
   EMAIL_OUTBOX_REPOSITORY_PORT,
 } from '../application/ports/audit-and-email.ports.js';
+import { ATTACHMENTS_REPOSITORY_PORT } from '../application/ports/attachments.repository.js';
 import { AUTH_PORT } from '../application/ports/auth.port.js';
 import { BUSINESS_TYPES_REPOSITORY_PORT } from '../application/ports/business-type.repository.js';
 import { CATALOG_REPOSITORY_PORT } from '../application/ports/catalog.repository.js';
@@ -16,6 +17,7 @@ import {
 } from '../application/ports/subscription.repository.js';
 import { SYNC_REPOSITORY_PORT } from '../application/ports/sync.repository.js';
 import { SupabaseAdminRepository } from '../infrastructure/supabase/repositories/supabase-admin.repository.js';
+import { SupabaseAttachmentsRepository } from '../infrastructure/supabase/repositories/supabase-attachments.repository.js';
 import {
   SupabaseAuditLogRepository,
   SupabaseEmailOutboxRepository,
@@ -49,6 +51,10 @@ import {
     {
       provide: BUSINESS_TYPES_REPOSITORY_PORT,
       useClass: SupabaseBusinessTypesRepository,
+    },
+    {
+      provide: ATTACHMENTS_REPOSITORY_PORT,
+      useClass: SupabaseAttachmentsRepository,
     },
     {
       provide: LEDGER_REPOSITORY_PORT,
@@ -93,6 +99,7 @@ import {
     AUTH_PORT,
     ORGANIZATION_REPOSITORY_PORT,
     BUSINESS_TYPES_REPOSITORY_PORT,
+    ATTACHMENTS_REPOSITORY_PORT,
     LEDGER_REPOSITORY_PORT,
     SYNC_REPOSITORY_PORT,
     CATALOG_REPOSITORY_PORT,

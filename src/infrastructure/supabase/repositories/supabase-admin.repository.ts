@@ -1,12 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import type {
   AdminAccountTemplateInput,
+  AdminActiveSessionItem,
   AdminAdjustSubscriptionInput,
   AdminAuditLogRow,
   AdminBusinessTypeInput,
   AdminOrganizationSummary,
   AdminPlanInput,
   AdminRepositoryPort,
+  AdminSystemHealth,
   AdminTeamMember,
 } from '../../../application/ports/admin.repository.js';
 import type { UserRequestContext } from '../../../application/ports/organization.repository.js';
@@ -50,12 +52,120 @@ interface TeamRow {
   created_at: string;
 }
 
+interface ActiveSessionRpcRow {
+  session_id: string;
+  user_id: string;
+  email: string | null;
+  full_name: string;
+  is_online: boolean;
+  connected_at: string;
+  last_activity_at: string;
+  session_duration_seconds: number;
+  last_sign_in_at: string | null;
+  aal: string | null;
+  ip_address: string | null;
+  user_agent: string | null;
+}
+
 @Injectable()
 export class SupabaseAdminRepository implements AdminRepositoryPort {
   constructor(
     private readonly userClientFactory: SupabaseUserClientFactory,
     private readonly serviceClient: SupabaseServiceClient,
   ) {}
+
+  async getSystemHealth(ctx: UserRequestContext): Promise<AdminSystemHealth> {
+    const mem = process.memoryUsage();
+    const toMb = (bytes: number) => Math.round((bytes / 1024 / 1024) * 10) / 10;
+
+    const client = this.userClientFactory.createForUser(ctx.accessToken);
+    const start = performance.now();
+    const { data, error } = await client.rpc('admin_get_system_health');
+    const latencyMs = Math.round(performance.now() - start);
+
+    if (error || !data) {
+      return {
+        apiStatus: 'degraded',
+        timestamp: new Date().toISOString(),
+        uptimeSeconds: Math.round(process.uptime()),
+        nodeVersion: process.version,
+        memoryMb: {
+          rss: toMb(mem.rss),
+          heapUsed: toMb(mem.heapUsed),
+          heapTotal: toMb(mem.heapTotal),
+        },
+        database: {
+          status: 'down',
+          latencyMs,
+          error: error?.message ?? 'RPC admin_get_system_health indisponible',
+        },
+      };
+    }
+
+    const stats = data as Record<string, unknown>;
+    return {
+      apiStatus: 'ok',
+      timestamp: new Date().toISOString(),
+      uptimeSeconds: Math.round(process.uptime()),
+      nodeVersion: process.version,
+      memoryMb: {
+        rss: toMb(mem.rss),
+        heapUsed: toMb(mem.heapUsed),
+        heapTotal: toMb(mem.heapTotal),
+      },
+      database: {
+        status: 'up',
+        latencyMs,
+        sizePretty:
+          typeof stats['db_size_pretty'] === 'string'
+            ? stats['db_size_pretty']
+            : undefined,
+        sizeBytes: Number(stats['db_size_bytes'] ?? 0),
+        activeConnections: Number(stats['active_db_connections'] ?? 0),
+        totalUsers: Number(stats['total_users'] ?? 0),
+        activeSessionsTotal: Number(stats['active_sessions_total'] ?? 0),
+        onlineUsersLast15m: Number(stats['online_users_last_15m'] ?? 0),
+        activeUsersLast24h: Number(stats['active_users_last_24h'] ?? 0),
+        emailOutboxPending: Number(stats['email_outbox_pending'] ?? 0),
+        emailOutboxFailed: Number(stats['email_outbox_failed'] ?? 0),
+      },
+    };
+  }
+
+  async listActiveSessions(
+    ctx: UserRequestContext,
+    onlineWindowMinutes: number,
+    limit: number,
+  ): Promise<AdminActiveSessionItem[]> {
+    const client = this.userClientFactory.createForUser(ctx.accessToken);
+    const { data, error } = await client.rpc('admin_list_active_sessions', {
+      p_online_window_minutes: onlineWindowMinutes,
+      p_limit: limit,
+    });
+
+    if (error) {
+      throw new DomainError(
+        error.code === '42501' ? 'FORBIDDEN' : 'EXTERNAL_SERVICE_ERROR',
+        error.message,
+      );
+    }
+
+    const rows = Array.isArray(data) ? (data as ActiveSessionRpcRow[]) : [];
+    return rows.map((r) => ({
+      sessionId: r.session_id,
+      userId: r.user_id,
+      email: r.email,
+      fullName: r.full_name,
+      isOnline: r.is_online,
+      connectedAt: r.connected_at,
+      lastActivityAt: r.last_activity_at,
+      sessionDurationSeconds: Number(r.session_duration_seconds),
+      lastSignInAt: r.last_sign_in_at,
+      aal: r.aal,
+      ipAddress: r.ip_address,
+      userAgent: r.user_agent,
+    }));
+  }
 
   async getDashboardStats(
     ctx: UserRequestContext,

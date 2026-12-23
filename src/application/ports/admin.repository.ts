@@ -66,7 +66,54 @@ export interface AdminTeamMember {
   createdAt: string;
 }
 
+export interface AdminSystemHealth {
+  apiStatus: 'ok' | 'degraded';
+  timestamp: string;
+  uptimeSeconds: number;
+  nodeVersion: string;
+  memoryMb: {
+    rss: number;
+    heapUsed: number;
+    heapTotal: number;
+  };
+  database: {
+    status: 'up' | 'down';
+    latencyMs: number;
+    sizePretty?: string;
+    sizeBytes?: number;
+    activeConnections?: number;
+    totalUsers?: number;
+    activeSessionsTotal?: number;
+    onlineUsersLast15m?: number;
+    activeUsersLast24h?: number;
+    emailOutboxPending?: number;
+    emailOutboxFailed?: number;
+    error?: string;
+  };
+}
+
+export interface AdminActiveSessionItem {
+  sessionId: string;
+  userId: string;
+  email: string | null;
+  fullName: string;
+  isOnline: boolean;
+  connectedAt: string;
+  lastActivityAt: string;
+  sessionDurationSeconds: number;
+  lastSignInAt: string | null;
+  aal: string | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+}
+
 export interface AdminRepositoryPort {
+  getSystemHealth(ctx: UserRequestContext): Promise<AdminSystemHealth>;
+  listActiveSessions(
+    ctx: UserRequestContext,
+    onlineWindowMinutes: number,
+    limit: number,
+  ): Promise<AdminActiveSessionItem[]>;
   getDashboardStats(ctx: UserRequestContext): Promise<Record<string, unknown>>;
 
   listOrganizations(

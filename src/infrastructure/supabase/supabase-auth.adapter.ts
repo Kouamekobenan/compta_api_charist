@@ -6,15 +6,21 @@ import type {
   AuthenticatedUser,
   AuthPort,
   AuthSession,
+  ChangePinInput,
+  CreateConfirmedUserWithPinInput,
   LoginWithPinInput,
   MfaEnrollmentResult,
   RegisterInput,
+  ResetPinWithEmailOtpInput,
   VerifyEmailOtpInput,
   VerifySmsOtpInput,
 } from '../../application/ports/auth.port.js';
 import { DomainError } from '../../domain/common/domain-error.js';
 import type { AppEnvConfig } from '../config/env.config.js';
-import { SupabaseUserClientFactory } from './supabase-clients.js';
+import {
+  SupabaseServiceClient,
+  SupabaseUserClientFactory,
+} from './supabase-clients.js';
 
 @Injectable()
 export class SupabaseAuthAdapter implements AuthPort {
@@ -23,6 +29,7 @@ export class SupabaseAuthAdapter implements AuthPort {
 
   constructor(
     private readonly clientFactory: SupabaseUserClientFactory,
+    private readonly serviceClient: SupabaseServiceClient,
     private readonly configService: ConfigService<AppEnvConfig>,
   ) {
     this.smsOtpEnabled =
@@ -84,6 +91,31 @@ export class SupabaseAuthAdapter implements AuthPort {
     return this.mapSession(data.session, data.user);
   }
 
+  async createConfirmedUserWithPin(
+    input: CreateConfirmedUserWithPinInput,
+  ): Promise<AuthSession> {
+    const admin = this.serviceClient.getClient();
+    const derivedPassword = this.derivePinSecret(input.email, input.pin);
+    const { data, error } = await admin.auth.admin.createUser({
+      email: input.email,
+      password: derivedPassword,
+      email_confirm: true,
+      user_metadata: {
+        full_name: input.fullName,
+        phone: input.phone ?? null,
+      },
+    });
+
+    if (error || !data.user) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        error?.message ?? 'Impossible de créer le compte invité.',
+      );
+    }
+
+    return this.loginWithPin({ email: input.email, pin: input.pin });
+  }
+
   async loginWithPin(input: LoginWithPinInput): Promise<AuthSession> {
     const client = this.clientFactory.createAnonClient();
     const derivedPassword = this.derivePinSecret(input.email, input.pin);
@@ -100,6 +132,66 @@ export class SupabaseAuthAdapter implements AuthPort {
     }
 
     return this.mapSession(data.session, data.user);
+  }
+
+  async changePin(input: ChangePinInput): Promise<void> {
+    // 1. Vérifie que le PIN actuel est correct
+    const anon = this.clientFactory.createAnonClient();
+    const currentSecret = this.derivePinSecret(input.email, input.currentPin);
+    const { error: checkErr } = await anon.auth.signInWithPassword({
+      email: input.email,
+      password: currentSecret,
+    });
+    if (checkErr) {
+      throw new DomainError('UNAUTHORIZED', 'Code PIN actuel incorrect.');
+    }
+
+    // 2. Met à jour vers le nouveau PIN dérivé
+    const admin = this.serviceClient.getClient();
+    const newSecret = this.derivePinSecret(input.email, input.newPin);
+    const { error: updateErr } = await admin.auth.admin.updateUserById(
+      input.userId,
+      { password: newSecret },
+    );
+    if (updateErr) {
+      throw new DomainError(
+        'EXTERNAL_SERVICE_ERROR',
+        updateErr.message ?? 'Impossible de mettre à jour le code PIN.',
+      );
+    }
+  }
+
+  async resetPinWithEmailOtp(
+    input: ResetPinWithEmailOtpInput,
+  ): Promise<AuthSession> {
+    const anon = this.clientFactory.createAnonClient();
+    const { data, error } = await anon.auth.verifyOtp({
+      email: input.email,
+      token: input.otpToken,
+      type: 'email',
+    });
+
+    if (error || !data.user) {
+      throw new DomainError(
+        'UNAUTHORIZED',
+        error?.message ?? 'Code OTP email invalide ou expiré.',
+      );
+    }
+
+    const admin = this.serviceClient.getClient();
+    const newSecret = this.derivePinSecret(input.email, input.newPin);
+    const { error: updateErr } = await admin.auth.admin.updateUserById(
+      data.user.id,
+      { password: newSecret },
+    );
+    if (updateErr) {
+      throw new DomainError(
+        'EXTERNAL_SERVICE_ERROR',
+        updateErr.message ?? 'Impossible de réinitialiser le code PIN.',
+      );
+    }
+
+    return this.loginWithPin({ email: input.email, pin: input.newPin });
   }
 
   async requestEmailOtp(email: string): Promise<void> {
@@ -202,7 +294,17 @@ export class SupabaseAuthAdapter implements AuthPort {
     }
 
     const aal = this.extractAalFromJwt(accessToken);
-    return this.mapUser(data.user, aal);
+    let verifiedFactorId = this.extractVerifiedTotpFactorId(data.user);
+
+    if (!verifiedFactorId) {
+      const { data: factorsData } = await client.auth.mfa.listFactors();
+      const verifiedTotp = factorsData?.totp?.find(
+        (f) => f.status === 'verified',
+      );
+      verifiedFactorId = verifiedTotp?.id ?? null;
+    }
+
+    return this.mapUser(data.user, aal, verifiedFactorId);
   }
 
   async enrollTotpMfa(
@@ -230,12 +332,33 @@ export class SupabaseAuthAdapter implements AuthPort {
 
   async verifyTotpMfa(
     accessToken: string,
-    factorId: string,
     code: string,
+    factorId?: string,
   ): Promise<AuthSession> {
     const client = this.clientFactory.createForUser(accessToken);
+
+    let resolvedFactorId = factorId;
+    if (!resolvedFactorId) {
+      const { data: factorsData, error: listErr } =
+        await client.auth.mfa.listFactors();
+      if (listErr) {
+        throw new DomainError('EXTERNAL_SERVICE_ERROR', listErr.message);
+      }
+      const totpFactors = factorsData?.totp ?? [];
+      const activeFactor =
+        totpFactors.find((f) => f.status === 'verified') ?? totpFactors[0];
+
+      if (!activeFactor) {
+        throw new DomainError(
+          'NOT_FOUND',
+          'Aucun facteur 2FA TOTP enrôlé pour cet utilisateur. Appelez d’abord /auth/mfa/enroll.',
+        );
+      }
+      resolvedFactorId = activeFactor.id;
+    }
+
     const { data: challenge, error: challengeErr } =
-      await client.auth.mfa.challenge({ factorId });
+      await client.auth.mfa.challenge({ factorId: resolvedFactorId });
     if (challengeErr || !challenge) {
       throw new DomainError(
         'UNAUTHORIZED',
@@ -244,7 +367,7 @@ export class SupabaseAuthAdapter implements AuthPort {
     }
 
     const { data, error } = await client.auth.mfa.verify({
-      factorId,
+      factorId: resolvedFactorId,
       challengeId: challenge.id,
       code,
     });
@@ -260,7 +383,7 @@ export class SupabaseAuthAdapter implements AuthPort {
       refreshToken: data.refresh_token,
       expiresIn: data.expires_in,
       tokenType: data.token_type,
-      user: this.mapUser(data.user, 'aal2'),
+      user: this.mapUser(data.user, 'aal2', resolvedFactorId),
     };
   }
 
@@ -270,11 +393,19 @@ export class SupabaseAuthAdapter implements AuthPort {
       refreshToken: session.refresh_token,
       expiresIn: session.expires_in,
       tokenType: session.token_type,
-      user: this.mapUser(user, this.extractAalFromJwt(session.access_token)),
+      user: this.mapUser(
+        user,
+        this.extractAalFromJwt(session.access_token),
+        this.extractVerifiedTotpFactorId(user),
+      ),
     };
   }
 
-  private mapUser(user: User, aal: 'aal1' | 'aal2' | null): AuthenticatedUser {
+  private mapUser(
+    user: User,
+    aal: 'aal1' | 'aal2' | null,
+    factorId?: string | null,
+  ): AuthenticatedUser {
     const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
     const rawPhone =
       user.phone && user.phone.trim().length > 0
@@ -288,7 +419,18 @@ export class SupabaseAuthAdapter implements AuthPort {
       phone: rawPhone,
       fullName: typeof meta['full_name'] === 'string' ? meta['full_name'] : '',
       aal,
+      factorId:
+        factorId !== undefined
+          ? factorId
+          : this.extractVerifiedTotpFactorId(user),
     };
+  }
+
+  private extractVerifiedTotpFactorId(user: User): string | null {
+    const verified = user.factors?.find(
+      (f) => f.factor_type === 'totp' && f.status === 'verified',
+    );
+    return verified?.id ?? null;
   }
 
   private extractAalFromJwt(token: string): 'aal1' | 'aal2' | null {

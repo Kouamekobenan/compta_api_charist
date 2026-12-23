@@ -18,11 +18,14 @@ import {
 } from '../../presentation/decorators/current-user.decorator.js';
 import { SupabaseJwtGuard } from '../../presentation/guards/supabase-jwt.guard.js';
 import {
+  AcceptInvitationDto,
+  ChangePinDto,
   LoginDto,
   RefreshTokenDto,
   RegisterDto,
   RequestEmailOtpDto,
   RequestSmsOtpDto,
+  ResetPinDto,
   VerifyEmailOtpDto,
   VerifyMfaDto,
   VerifySmsOtpDto,
@@ -103,9 +106,16 @@ export class AuthController {
   @Get('me')
   @UseGuards(SupabaseJwtGuard)
   @ApiBearerAuth('supabase-jwt')
-  @ApiOperation({ summary: 'Profil de l’utilisateur connecté' })
+  @ApiOperation({
+    summary:
+      'Profil de l’utilisateur connecté (inclut aal et factorId TOTP vérifié)',
+  })
   me(@CurrentUser() user: AuthenticatedUser) {
-    return { user };
+    return {
+      user,
+      aal: user.aal,
+      factorId: user.factorId,
+    };
   }
 
   @Post('mfa/enroll')
@@ -122,11 +132,61 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(SupabaseJwtGuard)
   @ApiBearerAuth('supabase-jwt')
-  @ApiOperation({ summary: 'Valider un code TOTP et passer en session aal2' })
+  @ApiOperation({
+    summary:
+      'Valider un code TOTP à 6 chiffres et passer en session aal2 (factorId optionnel)',
+  })
   verifyMfa(
     @CurrentUserContext() ctx: UserRequestContext,
     @Body() dto: VerifyMfaDto,
   ) {
-    return this.authUseCases.verifyMfa(ctx.accessToken, dto.factorId, dto.code);
+    return this.authUseCases.verifyMfa(ctx.accessToken, dto.code, dto.factorId);
+  }
+
+  @Post('pin/change')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @UseGuards(SupabaseJwtGuard)
+  @ApiBearerAuth('supabase-jwt')
+  @ApiOperation({
+    summary: 'Modifier le code PIN à 5 chiffres de l’utilisateur connecté',
+  })
+  changePin(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ChangePinDto,
+  ) {
+    return this.authUseCases.changePin(
+      user.id,
+      user.email,
+      dto.currentPin,
+      dto.newPin,
+    );
+  }
+
+  @Post('pin/reset')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'Réinitialiser un code PIN oublié après vérification d’un code OTP email (POST /auth/otp/email/request)',
+  })
+  resetPin(@Body() dto: ResetPinDto) {
+    return this.authUseCases.resetPinWithEmailOtp(dto);
+  }
+
+  @Post('invitations/accept')
+  @HttpCode(HttpStatus.CREATED)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'Accepter une invitation d’entreprise : crée le compte avec PIN fort 5 chiffres, associe le rôle et retourne la session JWT',
+  })
+  acceptInvitation(@Body() dto: AcceptInvitationDto) {
+    return this.authUseCases.acceptInvitation({
+      token: dto.token,
+      fullName: dto.fullName,
+      pin: dto.pin,
+      phone: dto.phone,
+    });
   }
 }

@@ -107,6 +107,8 @@ export interface LedgerTransactionForCalc {
   amountXof: number;
   accountNature: AccountNature;
   smtCode: string;
+  entryDate?: string;
+  accountLabel?: string;
 }
 
 export interface SupportForCalc {

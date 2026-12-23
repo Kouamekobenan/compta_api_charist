@@ -13,6 +13,7 @@ export interface AuthenticatedUser {
   phone: string | null;
   fullName: string;
   aal: 'aal1' | 'aal2' | null;
+  factorId: string | null;
 }
 
 export interface RegisterInput {
@@ -44,10 +45,35 @@ export interface MfaEnrollmentResult {
   uri: string;
 }
 
+export interface ChangePinInput {
+  userId: string;
+  email: string;
+  currentPin: string;
+  newPin: string;
+}
+
+export interface ResetPinWithEmailOtpInput {
+  email: string;
+  otpToken: string;
+  newPin: string;
+}
+
+export interface CreateConfirmedUserWithPinInput {
+  email: string;
+  pin: string;
+  fullName: string;
+  phone?: string;
+}
+
 export interface AuthPort {
   isSmsOtpEnabled(): boolean;
   registerWithEmail(input: RegisterInput): Promise<AuthSession>;
+  createConfirmedUserWithPin(
+    input: CreateConfirmedUserWithPinInput,
+  ): Promise<AuthSession>;
   loginWithPin(input: LoginWithPinInput): Promise<AuthSession>;
+  changePin(input: ChangePinInput): Promise<void>;
+  resetPinWithEmailOtp(input: ResetPinWithEmailOtpInput): Promise<AuthSession>;
   requestEmailOtp(email: string): Promise<void>;
   verifyEmailOtp(input: VerifyEmailOtpInput): Promise<AuthSession>;
   requestSmsOtp(phone: string): Promise<void>;
@@ -61,8 +87,8 @@ export interface AuthPort {
   ): Promise<MfaEnrollmentResult>;
   verifyTotpMfa(
     accessToken: string,
-    factorId: string,
     code: string,
+    factorId?: string,
   ): Promise<AuthSession>;
 }
 

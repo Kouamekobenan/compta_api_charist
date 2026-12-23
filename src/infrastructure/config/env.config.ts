@@ -6,6 +6,7 @@ const envSchema = z.object({
     .default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
   CORS_ORIGINS: z.string().default('http://localhost:3001'),
+  FRONTEND_URL: z.string().url().default('http://localhost:3001'),
 
   SUPABASE_URL: z.string().url().optional(),
   SUPABASE_ANON_KEY: z.string().min(1).optional(),
@@ -26,6 +27,10 @@ const envSchema = z.object({
   PAYMENT_PROVIDER: z.enum(['simulator', 'cinetpay', 'paydunya']).default('simulator'),
   EMAIL_PROVIDER: z.enum(['simulator', 'resend', 'brevo', 'smtp']).default('simulator'),
   FNE_PROVIDER: z.enum(['simulator', 'dgi_fne']).default('simulator'),
+  SCHEDULER_ENABLED: z
+    .string()
+    .default('true')
+    .transform((v) => v.toLowerCase() !== 'false'),
 });
 
 export type AppEnvConfig = z.infer<typeof envSchema>;

@@ -40,6 +40,32 @@ export class AdminController {
     private readonly emailProcessor: EmailOutboxProcessorUseCase,
   ) {}
 
+  @Get('health')
+  @ApiOperation({
+    summary:
+      'Santé complète de l’API et de la base Supabase (latence DB, taille, connexions, utilisateurs en ligne, file email)',
+  })
+  getSystemHealth(@CurrentUserContext() ctx: UserRequestContext) {
+    return this.adminUseCases.getSystemHealth(ctx);
+  }
+
+  @Get('sessions')
+  @ApiOperation({
+    summary:
+      'Liste des utilisateurs connectés, statut en ligne, début de session, dernière activité et durée de connexion',
+  })
+  listActiveSessions(
+    @CurrentUserContext() ctx: UserRequestContext,
+    @Query('onlineWindowMinutes') windowRaw?: string,
+    @Query('limit') limitRaw?: string,
+  ) {
+    return this.adminUseCases.listActiveSessions(
+      ctx,
+      windowRaw ? Number.parseInt(windowRaw, 10) : 15,
+      limitRaw ? Number.parseInt(limitRaw, 10) : 100,
+    );
+  }
+
   @Get('dashboard')
   @ApiOperation({
     summary: 'Tableau de bord admin (statistiques globales agrégées uniquement)',

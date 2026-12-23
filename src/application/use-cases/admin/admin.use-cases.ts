@@ -27,6 +27,20 @@ export class AdminUseCases {
     private readonly auditLogRepo: AuditLogRepositoryPort,
   ) {}
 
+  getSystemHealth(ctx: UserRequestContext) {
+    return this.adminRepo.getSystemHealth(ctx);
+  }
+
+  listActiveSessions(
+    ctx: UserRequestContext,
+    onlineWindowMinutes = 15,
+    limit = 100,
+  ) {
+    const safeWindow = Math.min(Math.max(onlineWindowMinutes, 1), 1440);
+    const safeLimit = Math.min(Math.max(limit, 1), 500);
+    return this.adminRepo.listActiveSessions(ctx, safeWindow, safeLimit);
+  }
+
   getDashboardStats(ctx: UserRequestContext) {
     return this.adminRepo.getDashboardStats(ctx);
   }

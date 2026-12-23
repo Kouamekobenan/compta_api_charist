@@ -1519,3 +1519,212 @@ CREATE POLICY "business_types_select_public" ON public.business_types
 
 NOTIFY pgrst, 'reload schema';
 
+
+-- >>> 202612220013_admin_health_and_sessions.sql
+-- =============================================================================
+-- Migration 0013 : SantÃ© base de donnÃ©es & Supervision des sessions actives Admin
+-- Renvoie UNIQUEMENT des mÃ©triques systÃ¨me et mÃ©tadonnÃ©es de session (auth.sessions),
+-- JAMAIS le dÃ©tail des Ã©critures comptables ou mÃ©tier des clients.
+-- =============================================================================
+
+CREATE OR REPLACE FUNCTION public.admin_get_system_health()
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+  v_result JSONB;
+BEGIN
+  IF NOT public.is_platform_admin() THEN
+    RAISE EXCEPTION 'AccÃ¨s refusÃ© : rÃ´le administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT jsonb_build_object(
+    'db_status', 'up',
+    'db_time', now(),
+    'db_size_bytes', pg_database_size(current_database()),
+    'db_size_pretty', pg_size_pretty(pg_database_size(current_database())),
+    'active_db_connections', (
+      SELECT COUNT(*)::int
+      FROM pg_stat_activity
+      WHERE datname = current_database()
+    ),
+    'total_users', (
+      SELECT COUNT(*)::bigint FROM auth.users
+    ),
+    'active_sessions_total', (
+      SELECT COUNT(*)::bigint
+      FROM auth.sessions
+      WHERE not_after IS NULL OR not_after > now()
+    ),
+    'online_users_last_15m', (
+      SELECT COUNT(DISTINCT user_id)::bigint
+      FROM auth.sessions
+      WHERE updated_at >= now() - interval '15 minutes'
+        AND (not_after IS NULL OR not_after > now())
+    ),
+    'active_users_last_24h', (
+      SELECT COUNT(DISTINCT user_id)::bigint
+      FROM auth.sessions
+      WHERE updated_at >= now() - interval '24 hours'
+    ),
+    'email_outbox_pending', (
+      SELECT COUNT(*)::bigint
+      FROM public.email_outbox
+      WHERE status = 'pending'
+    ),
+    'email_outbox_failed', (
+      SELECT COUNT(*)::bigint
+      FROM public.email_outbox
+      WHERE status = 'failed'
+    )
+  ) INTO v_result;
+
+  RETURN v_result;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.admin_list_active_sessions(
+  p_online_window_minutes INTEGER DEFAULT 15,
+  p_limit INTEGER DEFAULT 100
+)
+RETURNS TABLE (
+  session_id UUID,
+  user_id UUID,
+  email TEXT,
+  full_name TEXT,
+  is_online BOOLEAN,
+  connected_at TIMESTAMPTZ,
+  last_activity_at TIMESTAMPTZ,
+  session_duration_seconds BIGINT,
+  last_sign_in_at TIMESTAMPTZ,
+  aal TEXT,
+  ip_address TEXT,
+  user_agent TEXT
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+  v_window INTERVAL;
+BEGIN
+  IF NOT public.is_platform_admin() THEN
+    RAISE EXCEPTION 'AccÃ¨s refusÃ© : rÃ´le administrateur requis.' USING ERRCODE = '42501';
+  END IF;
+
+  v_window := make_interval(mins => LEAST(GREATEST(p_online_window_minutes, 1), 1440));
+
+  RETURN QUERY
+  SELECT
+    s.id AS session_id,
+    s.user_id,
+    u.email::text AS email,
+    COALESCE(p.full_name, u.raw_user_meta_data ->> 'full_name', '')::text AS full_name,
+    (s.updated_at >= now() - v_window) AS is_online,
+    s.created_at AS connected_at,
+    s.updated_at AS last_activity_at,
+    GREATEST(EXTRACT(EPOCH FROM (now() - s.created_at))::bigint, 0) AS session_duration_seconds,
+    u.last_sign_in_at,
+    s.aal::text AS aal,
+    s.ip::text AS ip_address,
+    s.user_agent::text AS user_agent
+  FROM auth.sessions s
+  JOIN auth.users u ON u.id = s.user_id
+  LEFT JOIN public.profiles p ON p.id = s.user_id
+  WHERE s.not_after IS NULL OR s.not_after > now()
+  ORDER BY s.updated_at DESC
+  LIMIT LEAST(GREATEST(p_limit, 1), 500);
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_get_system_health() TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.admin_list_active_sessions(INTEGER, INTEGER) TO authenticated, service_role;
+
+NOTIFY pgrst, 'reload schema';
+
+
+-- >>> 202612230014_organization_invitations.sql
+-- =============================================================================
+-- Migration 0014 : Invitations de membres par e-mail (organization_invitations)
+-- + ajout du modÃ¨le d'email 'invitation_membre' dans email_outbox
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS public.organization_invitations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  full_name TEXT,
+  role public.membership_role NOT NULL DEFAULT 'employee',
+  token_hash TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'cancelled', 'expired')),
+  invited_by UUID NOT NULL REFERENCES auth.users(id),
+  expires_at TIMESTAMPTZ NOT NULL,
+  accepted_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_invitations_org_status
+  ON public.organization_invitations (organization_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_org_invitations_email_pending
+  ON public.organization_invitations (lower(email))
+  WHERE status = 'pending';
+
+CREATE TRIGGER trg_organization_invitations_updated_at
+  BEFORE UPDATE ON public.organization_invitations
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+ALTER TABLE public.organization_invitations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_invitations FORCE ROW LEVEL SECURITY;
+
+-- RÃ©servÃ© strictement au propriÃ©taire (owner) de l'entreprise ; aucune rÃ¨gle admin
+CREATE POLICY "org_invitations_select_owner" ON public.organization_invitations
+  FOR SELECT USING (
+    public.has_org_role(organization_id, ARRAY['owner']::public.membership_role[])
+  );
+
+CREATE POLICY "org_invitations_insert_owner" ON public.organization_invitations
+  FOR INSERT WITH CHECK (
+    public.has_org_role(organization_id, ARRAY['owner']::public.membership_role[])
+    AND public.is_org_writable(organization_id)
+  );
+
+CREATE POLICY "org_invitations_update_owner" ON public.organization_invitations
+  FOR UPDATE
+  USING (
+    public.has_org_role(organization_id, ARRAY['owner']::public.membership_role[])
+    AND public.is_org_writable(organization_id)
+  )
+  WITH CHECK (
+    public.has_org_role(organization_id, ARRAY['owner']::public.membership_role[])
+    AND public.is_org_writable(organization_id)
+  );
+
+-- Autoriser le modÃ¨le 'invitation_membre' dans email_outbox
+ALTER TABLE public.email_outbox
+  DROP CONSTRAINT IF EXISTS email_outbox_template_key_check;
+
+ALTER TABLE public.email_outbox
+  ADD CONSTRAINT email_outbox_template_key_check CHECK (
+    template_key IN (
+      'bienvenue',
+      'rappel_echeance',
+      'paiement_recu',
+      'abonnement_expire',
+      'suspension',
+      'reactivation',
+      'facture',
+      'invitation_membre'
+    )
+  );
+
+GRANT ALL PRIVILEGES ON TABLE public.organization_invitations TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.organization_invitations TO authenticated;
+
+NOTIFY pgrst, 'reload schema';
+

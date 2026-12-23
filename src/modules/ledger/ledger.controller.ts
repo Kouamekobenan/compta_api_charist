@@ -15,6 +15,8 @@ import type { UserRequestContext } from '../../application/ports/organization.re
 import { ClosingAndExportUseCases } from '../../application/use-cases/ledger/closing-and-export.use-cases.js';
 import { LedgerUseCases } from '../../application/use-cases/ledger/ledger.use-cases.js';
 import { CurrentUserContext } from '../../presentation/decorators/current-user.decorator.js';
+import { OrgRoles } from '../../presentation/decorators/org-roles.decorator.js';
+import { OrganizationRoleGuard } from '../../presentation/guards/organization-role.guard.js';
 import { SupabaseJwtGuard } from '../../presentation/guards/supabase-jwt.guard.js';
 import {
   CloseFiscalYearDto,
@@ -30,7 +32,7 @@ import {
 
 @ApiTags('ledger')
 @ApiBearerAuth('supabase-jwt')
-@UseGuards(SupabaseJwtGuard)
+@UseGuards(SupabaseJwtGuard, OrganizationRoleGuard)
 @Controller('organizations/:orgId')
 export class LedgerController {
   constructor(
@@ -50,7 +52,8 @@ export class LedgerController {
   }
 
   @Post('accounts')
-  @ApiOperation({ summary: 'Créer un compte SMT (incluant 7C, 7D)' })
+  @OrgRoles('owner', 'accountant')
+  @ApiOperation({ summary: 'Créer un compte SMT (incluant 7C, 7D) — owner/accountant' })
   createAccount(
     @CurrentUserContext() ctx: UserRequestContext,
     @Param('orgId') orgId: string,
@@ -77,7 +80,8 @@ export class LedgerController {
   }
 
   @Post('payment-supports')
-  @ApiOperation({ summary: 'Créer un support de paiement' })
+  @OrgRoles('owner')
+  @ApiOperation({ summary: 'Créer un support de paiement — owner uniquement' })
   createSupport(
     @CurrentUserContext() ctx: UserRequestContext,
     @Param('orgId') orgId: string,
@@ -130,7 +134,8 @@ export class LedgerController {
   }
 
   @Put('fiscal-years/:fyId/opening-balance')
-  @ApiOperation({ summary: 'Définir ou mettre à jour la situation d’ouverture' })
+  @OrgRoles('owner', 'accountant')
+  @ApiOperation({ summary: 'Définir ou mettre à jour la situation d’ouverture — owner/accountant' })
   upsertOpeningBalance(
     @CurrentUserContext() ctx: UserRequestContext,
     @Param('orgId') orgId: string,
@@ -203,8 +208,9 @@ export class LedgerController {
   }
 
   @Post('transactions/:txId/reverse')
+  @OrgRoles('owner', 'accountant')
   @ApiOperation({
-    summary: 'Annuler une écriture validée en créant une écriture inverse liée',
+    summary: 'Annuler une écriture validée en créant une écriture inverse liée — owner/accountant',
   })
   reverseTransaction(
     @CurrentUserContext() ctx: UserRequestContext,
@@ -234,7 +240,8 @@ export class LedgerController {
   }
 
   @Post('transfers')
-  @ApiOperation({ summary: 'Créer un transfert entre deux supports (2 écritures liées hors résultat)' })
+  @OrgRoles('owner', 'accountant')
+  @ApiOperation({ summary: 'Créer un transfert entre deux supports (2 écritures liées hors résultat) — owner/accountant' })
   recordTransfer(
     @CurrentUserContext() ctx: UserRequestContext,
     @Param('orgId') orgId: string,
@@ -268,7 +275,8 @@ export class LedgerController {
   }
 
   @Put('fiscal-years/:fyId/inventory')
-  @ApiOperation({ summary: 'Enregistrer / mettre à jour l’inventaire de clôture' })
+  @OrgRoles('owner', 'accountant')
+  @ApiOperation({ summary: 'Enregistrer / mettre à jour l’inventaire de clôture — owner/accountant' })
   upsertInventory(
     @CurrentUserContext() ctx: UserRequestContext,
     @Param('orgId') orgId: string,
@@ -291,9 +299,10 @@ export class LedgerController {
   }
 
   @Get('fiscal-years/:fyId/summary')
+  @OrgRoles('owner', 'accountant')
   @ApiOperation({
     summary:
-      'Calcul SMT officiel : recettes, dépenses, trésorerie, résultat net, avoir net, actif net du bilan et écart',
+      'Calcul SMT officiel : recettes, dépenses, trésorerie, résultat net, avoir net, actif net du bilan et écart — owner/accountant',
   })
   getSummary(
     @CurrentUserContext() ctx: UserRequestContext,
@@ -303,10 +312,37 @@ export class LedgerController {
     return this.ledgerUseCases.getFiscalYearSummary(ctx, orgId, fyId);
   }
 
-  @Post('fiscal-years/:fyId/close')
+  @Get('fiscal-years/:fyId/monthly-summary')
+  @OrgRoles('owner', 'accountant')
   @ApiOperation({
     summary:
-      'Clôturer un exercice : exige sync complète et écart de bilan nul, verrouille l’exercice et crée l’ouverture de N+1',
+      'Tableau de bord mensuel SMT : évolution mois par mois, comparaison M vs M-1, répartition par compte SMT et support de paiement — owner/accountant',
+  })
+  @ApiQuery({
+    name: 'month',
+    required: false,
+    example: '2026-12',
+    description: 'Mois détaillé au format YYYY-MM (par défaut : dernier mois actif)',
+  })
+  getMonthlySummary(
+    @CurrentUserContext() ctx: UserRequestContext,
+    @Param('orgId') orgId: string,
+    @Param('fyId') fyId: string,
+    @Query('month') month?: string,
+  ) {
+    return this.ledgerUseCases.getFiscalYearMonthlySummary(
+      ctx,
+      orgId,
+      fyId,
+      month,
+    );
+  }
+
+  @Post('fiscal-years/:fyId/close')
+  @OrgRoles('owner', 'accountant')
+  @ApiOperation({
+    summary:
+      'Clôturer un exercice : exige sync complète et écart de bilan nul, verrouille l’exercice et crée l’ouverture de N+1 — owner/accountant',
   })
   closeFiscalYear(
     @CurrentUserContext() ctx: UserRequestContext,

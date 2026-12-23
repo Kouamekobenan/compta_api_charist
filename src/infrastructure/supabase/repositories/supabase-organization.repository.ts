@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type {
   AddMemberData,
+  CreateInvitationData,
   CreateOrganizationData,
+  OrganizationInvitation,
   OrganizationRepositoryPort,
   UpdateOrganizationData,
   UserRequestContext,
@@ -46,6 +48,20 @@ interface MembershipRow {
   updated_at: string;
   version: number;
   deleted_at: string | null;
+}
+
+interface InvitationRow {
+  id: string;
+  organization_id: string;
+  email: string;
+  full_name: string | null;
+  role: MembershipRole;
+  status: OrganizationInvitation['status'];
+  invited_by: string;
+  expires_at: string;
+  accepted_at: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 @Injectable()
@@ -387,6 +403,157 @@ export class SupabaseOrganizationRepository
     if (error) {
       throw new DomainError('FORBIDDEN', error.message);
     }
+  }
+
+  async findUserIdByEmail(email: string): Promise<string | null> {
+    const admin = this.serviceClient.getClient();
+    const { data, error } = await admin
+      .from('profiles')
+      .select('id')
+      .ilike('email', email)
+      .maybeSingle<{ id: string }>();
+
+    if (error) {
+      throw new DomainError('EXTERNAL_SERVICE_ERROR', error.message);
+    }
+    return data?.id ?? null;
+  }
+
+  async createInvitation(
+    ctx: UserRequestContext,
+    data: CreateInvitationData,
+  ): Promise<OrganizationInvitation> {
+    const client = this.clientFactory.createForUser(ctx.accessToken);
+    const { data: row, error } = await client
+      .from('organization_invitations')
+      .insert({
+        ...(data.id ? { id: data.id } : {}),
+        organization_id: data.organizationId,
+        email: data.email,
+        full_name: data.fullName ?? null,
+        role: data.role,
+        token_hash: data.tokenHash,
+        invited_by: ctx.userId,
+        expires_at: data.expiresAt,
+      })
+      .select('*')
+      .single<InvitationRow>();
+
+    if (error || !row) {
+      throw new DomainError(
+        'FORBIDDEN',
+        error?.message ?? 'Impossible de créer l’invitation.',
+      );
+    }
+    return this.mapInvitation(row);
+  }
+
+  async listPendingInvitations(
+    ctx: UserRequestContext,
+    organizationId: string,
+  ): Promise<OrganizationInvitation[]> {
+    const client = this.clientFactory.createForUser(ctx.accessToken);
+    const { data, error } = await client
+      .from('organization_invitations')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .eq('status', 'pending')
+      .gt('expires_at', new Date().toISOString())
+      .order('created_at', { ascending: false })
+      .returns<InvitationRow[]>();
+
+    if (error) {
+      throw new DomainError('EXTERNAL_SERVICE_ERROR', error.message);
+    }
+    return (data ?? []).map((r) => this.mapInvitation(r));
+  }
+
+  async cancelInvitation(
+    ctx: UserRequestContext,
+    organizationId: string,
+    invitationId: string,
+  ): Promise<void> {
+    const client = this.clientFactory.createForUser(ctx.accessToken);
+    const { error } = await client
+      .from('organization_invitations')
+      .update({ status: 'cancelled' })
+      .eq('organization_id', organizationId)
+      .eq('id', invitationId)
+      .eq('status', 'pending');
+
+    if (error) {
+      throw new DomainError('FORBIDDEN', error.message);
+    }
+  }
+
+  async findPendingInvitationByTokenHash(
+    tokenHash: string,
+  ): Promise<OrganizationInvitation | null> {
+    const admin = this.serviceClient.getClient();
+    const { data, error } = await admin
+      .from('organization_invitations')
+      .select('*')
+      .eq('token_hash', tokenHash)
+      .eq('status', 'pending')
+      .maybeSingle<InvitationRow>();
+
+    if (error) {
+      throw new DomainError('EXTERNAL_SERVICE_ERROR', error.message);
+    }
+    return data ? this.mapInvitation(data) : null;
+  }
+
+  async acceptInvitationAndAttachMember(params: {
+    invitationId: string;
+    organizationId: string;
+    userId: string;
+    role: MembershipRole;
+  }): Promise<Membership> {
+    const admin = this.serviceClient.getClient();
+
+    const { data: memberRow, error: memberErr } = await admin
+      .from('memberships')
+      .insert({
+        id: randomUUID(),
+        organization_id: params.organizationId,
+        user_id: params.userId,
+        role: params.role,
+      })
+      .select('*')
+      .single<MembershipRow>();
+
+    if (memberErr || !memberRow) {
+      throw new DomainError(
+        'UNPROCESSABLE_ENTITY',
+        memberErr?.message ?? 'Impossible d’associer le membre invité.',
+      );
+    }
+
+    await admin
+      .from('organization_invitations')
+      .update({
+        status: 'accepted',
+        accepted_at: new Date().toISOString(),
+      })
+      .eq('id', params.invitationId);
+
+    return this.mapMembership(memberRow);
+  }
+
+  private mapInvitation(r: InvitationRow): OrganizationInvitation {
+    return {
+      id: r.id,
+      organizationId: r.organization_id,
+      email: r.email,
+      fullName: r.full_name,
+      role: r.role,
+      status: r.status,
+      invitedBy: r.invited_by,
+      expiresAt: r.expires_at,
+      acceptedAt: r.accepted_at,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
   }
 
   private mapOrg(row: OrganizationRow): Organization {

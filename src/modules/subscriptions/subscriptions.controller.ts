@@ -13,6 +13,8 @@ import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger
 import type { UserRequestContext } from '../../application/ports/organization.repository.js';
 import { SubscriptionUseCases } from '../../application/use-cases/subscriptions/subscription.use-cases.js';
 import { CurrentUserContext } from '../../presentation/decorators/current-user.decorator.js';
+import { OrgRoles } from '../../presentation/decorators/org-roles.decorator.js';
+import { OrganizationRoleGuard } from '../../presentation/guards/organization-role.guard.js';
 import { SupabaseJwtGuard } from '../../presentation/guards/supabase-jwt.guard.js';
 import { CreateCheckoutDto, PaymentWebhookDto } from './subscriptions.dto.js';
 
@@ -44,10 +46,11 @@ export class SubscriptionsController {
   }
 
   @Post('organizations/:orgId/subscription/checkout')
-  @UseGuards(SupabaseJwtGuard)
+  @UseGuards(SupabaseJwtGuard, OrganizationRoleGuard)
+  @OrgRoles('owner')
   @ApiBearerAuth('supabase-jwt')
   @ApiOperation({
-    summary: 'Générer un lien de paiement mensuel manuel auprès de l’agrégateur',
+    summary: 'Générer un lien de paiement mensuel manuel auprès de l’agrégateur — owner uniquement',
   })
   createCheckout(
     @CurrentUserContext() ctx: UserRequestContext,
@@ -58,9 +61,10 @@ export class SubscriptionsController {
   }
 
   @Get('organizations/:orgId/payments')
-  @UseGuards(SupabaseJwtGuard)
+  @UseGuards(SupabaseJwtGuard, OrganizationRoleGuard)
+  @OrgRoles('owner', 'accountant')
   @ApiBearerAuth('supabase-jwt')
-  @ApiOperation({ summary: 'Historique des paiements d’abonnement de l’entreprise' })
+  @ApiOperation({ summary: 'Historique des paiements d’abonnement de l’entreprise — owner/accountant' })
   listPayments(
     @CurrentUserContext() ctx: UserRequestContext,
     @Param('orgId') orgId: string,

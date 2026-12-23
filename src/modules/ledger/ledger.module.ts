@@ -10,6 +10,7 @@ import {
 import { ClosingAndExportUseCases } from '../../application/use-cases/ledger/closing-and-export.use-cases.js';
 import { LedgerUseCases } from '../../application/use-cases/ledger/ledger.use-cases.js';
 import { SmtCalculationService } from '../../domain/services/smt-calculation.service.js';
+import { SmtMonthlySummaryService } from '../../domain/services/smt-monthly-summary.service.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { LedgerController } from './ledger.controller.js';
 
@@ -18,17 +19,20 @@ import { LedgerController } from './ledger.controller.js';
   controllers: [LedgerController],
   providers: [
     SmtCalculationService,
+    SmtMonthlySummaryService,
     {
       provide: LedgerUseCases,
       useFactory: (
         ledgerRepo: LedgerRepositoryPort,
         smtCalc: SmtCalculationService,
         auditRepo: AuditLogRepositoryPort,
-      ) => new LedgerUseCases(ledgerRepo, smtCalc, auditRepo),
+        smtMonthly: SmtMonthlySummaryService,
+      ) => new LedgerUseCases(ledgerRepo, smtCalc, auditRepo, smtMonthly),
       inject: [
         LEDGER_REPOSITORY_PORT,
         SmtCalculationService,
         AUDIT_LOG_REPOSITORY_PORT,
+        SmtMonthlySummaryService,
       ],
     },
     {

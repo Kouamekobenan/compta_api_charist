@@ -18,6 +18,10 @@ import {
   type SmtSummaryResult,
 } from '../../../domain/services/smt-calculation.service.js';
 import {
+  type SmtMonthlyReport,
+  SmtMonthlySummaryService,
+} from '../../../domain/services/smt-monthly-summary.service.js';
+import {
   ACCOUNT_NATURES,
   PAYMENT_SUPPORT_TYPES,
 } from '../../../domain/value-objects/enums.js';
@@ -51,6 +55,7 @@ export class LedgerUseCases {
     private readonly ledgerRepo: LedgerRepositoryPort,
     private readonly smtCalc: SmtCalculationService,
     private readonly auditLogRepo: AuditLogRepositoryPort,
+    private readonly smtMonthly: SmtMonthlySummaryService = new SmtMonthlySummaryService(),
   ) {}
 
   // --- Accounts ---
@@ -532,6 +537,36 @@ export class LedgerUseCases {
       supports,
       transactions,
       inventory,
+    });
+  }
+
+  async getFiscalYearMonthlySummary(
+    ctx: UserRequestContext,
+    organizationId: string,
+    fiscalYearId: string,
+    month?: string,
+  ): Promise<SmtMonthlyReport> {
+    const validOrgId = assertValidUuid(organizationId, 'organizationId');
+    const validFyId = assertValidUuid(fiscalYearId, 'fiscalYearId');
+
+    const [fy, openingBalance, supports, transactions] = await Promise.all([
+      this.ledgerRepo.findFiscalYearById(ctx, validOrgId, validFyId),
+      this.ledgerRepo.findOpeningBalance(ctx, validOrgId, validFyId),
+      this.ledgerRepo.listPaymentSupports(ctx, validOrgId),
+      this.ledgerRepo.listTransactionsForCalculation(ctx, validOrgId, validFyId),
+    ]);
+
+    if (!fy) {
+      throw new DomainError('NOT_FOUND', 'Exercice comptable introuvable.');
+    }
+
+    return this.smtMonthly.calculate({
+      startDate: fy.startDate,
+      endDate: fy.endDate,
+      openingCashBySupport: openingBalance?.openingCashBySupport ?? {},
+      supports,
+      transactions,
+      selectedMonth: month?.trim() || undefined,
     });
   }
 }

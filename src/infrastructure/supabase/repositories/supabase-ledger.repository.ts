@@ -116,10 +116,11 @@ interface TransactionRow {
 
 interface TransactionCalcJoinRow {
   id: string;
+  entry_date: string;
   payment_support_id: string;
   direction: Transaction['direction'];
   amount_xof: number;
-  accounts: { nature: AccountNature; smt_code: string } | null;
+  accounts: { nature: AccountNature; smt_code: string; label: string } | null;
 }
 
 interface TransferRow {
@@ -468,7 +469,7 @@ export class SupabaseLedgerRepository implements LedgerRepositoryPort {
     const client = this.clientFactory.createForUser(ctx.accessToken);
     const { data, error } = await client
       .from('transactions')
-      .select('id, payment_support_id, direction, amount_xof, accounts(nature, smt_code)')
+      .select('id, entry_date, payment_support_id, direction, amount_xof, accounts(nature, smt_code, label)')
       .eq('organization_id', organizationId)
       .eq('fiscal_year_id', fiscalYearId)
       .is('deleted_at', null)
@@ -477,11 +478,13 @@ export class SupabaseLedgerRepository implements LedgerRepositoryPort {
 
     return (data ?? []).map((r) => ({
       id: r.id,
+      entryDate: r.entry_date,
       paymentSupportId: r.payment_support_id,
       direction: r.direction,
       amountXof: Number(r.amount_xof),
       accountNature: r.accounts?.nature ?? 'expense',
       smtCode: r.accounts?.smt_code ?? '',
+      accountLabel: r.accounts?.label ?? r.accounts?.smt_code ?? '',
     }));
   }
 

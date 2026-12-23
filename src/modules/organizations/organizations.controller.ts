@@ -14,6 +14,8 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { UserRequestContext } from '../../application/ports/organization.repository.js';
 import { OrganizationUseCases } from '../../application/use-cases/organizations/organization.use-cases.js';
 import { CurrentUserContext } from '../../presentation/decorators/current-user.decorator.js';
+import { OrgRoles } from '../../presentation/decorators/org-roles.decorator.js';
+import { OrganizationRoleGuard } from '../../presentation/guards/organization-role.guard.js';
 import { SupabaseJwtGuard } from '../../presentation/guards/supabase-jwt.guard.js';
 import {
   AddMemberDto,
@@ -24,7 +26,7 @@ import {
 
 @ApiTags('organizations')
 @ApiBearerAuth('supabase-jwt')
-@UseGuards(SupabaseJwtGuard)
+@UseGuards(SupabaseJwtGuard, OrganizationRoleGuard)
 @Controller('organizations')
 export class OrganizationsController {
   constructor(private readonly orgUseCases: OrganizationUseCases) {}
@@ -54,6 +56,7 @@ export class OrganizationsController {
   }
 
   @Patch(':orgId')
+  @OrgRoles('owner')
   @ApiOperation({ summary: 'Mettre à jour une entreprise (propriétaire uniquement)' })
   update(
     @CurrentUserContext() ctx: UserRequestContext,
@@ -73,14 +76,20 @@ export class OrganizationsController {
   }
 
   @Post(':orgId/members')
-  @ApiOperation({ summary: 'Ajouter un membre (propriétaire uniquement)' })
+  @OrgRoles('owner')
+  @ApiOperation({
+    summary:
+      'Ajouter ou inviter un membre par e-mail (propriétaire uniquement) : associe immédiatement si le compte existe, sinon crée une invitation 7j',
+  })
   addMember(
     @CurrentUserContext() ctx: UserRequestContext,
     @Param('orgId') orgId: string,
     @Body() dto: AddMemberDto,
   ) {
-    return this.orgUseCases.addMember(ctx, {
+    return this.orgUseCases.addOrInviteMember(ctx, {
       id: dto.id,
+      email: dto.email,
+      fullName: dto.fullName,
       userId: dto.userId,
       role: dto.role,
       organizationId: orgId,
@@ -88,6 +97,7 @@ export class OrganizationsController {
   }
 
   @Patch(':orgId/members/:memberId')
+  @OrgRoles('owner')
   @ApiOperation({ summary: 'Modifier le rôle d’un membre (propriétaire uniquement)' })
   updateMemberRole(
     @CurrentUserContext() ctx: UserRequestContext,
@@ -99,13 +109,40 @@ export class OrganizationsController {
   }
 
   @Delete(':orgId/members/:memberId')
+  @OrgRoles('owner')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Retirer un membre (suppression logique)' })
+  @ApiOperation({ summary: 'Retirer un membre (propriétaire uniquement, suppression logique)' })
   removeMember(
     @CurrentUserContext() ctx: UserRequestContext,
     @Param('orgId') orgId: string,
     @Param('memberId') memberId: string,
   ) {
     return this.orgUseCases.removeMember(ctx, orgId, memberId);
+  }
+
+  @Get(':orgId/invitations')
+  @OrgRoles('owner')
+  @ApiOperation({
+    summary: 'Lister les invitations en attente de l’entreprise (propriétaire uniquement)',
+  })
+  listInvitations(
+    @CurrentUserContext() ctx: UserRequestContext,
+    @Param('orgId') orgId: string,
+  ) {
+    return this.orgUseCases.listPendingInvitations(ctx, orgId);
+  }
+
+  @Delete(':orgId/invitations/:invitationId')
+  @OrgRoles('owner')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Annuler une invitation en attente (propriétaire uniquement)',
+  })
+  cancelInvitation(
+    @CurrentUserContext() ctx: UserRequestContext,
+    @Param('orgId') orgId: string,
+    @Param('invitationId') invitationId: string,
+  ) {
+    return this.orgUseCases.cancelInvitation(ctx, orgId, invitationId);
   }
 }

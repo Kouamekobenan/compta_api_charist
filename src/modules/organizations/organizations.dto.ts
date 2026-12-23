@@ -1,5 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
+import {
+  IsEmail,
+  IsIn,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MinLength,
+} from 'class-validator';
 import {
   MEMBERSHIP_ROLES,
   type MembershipRole,
@@ -63,13 +70,32 @@ export class UpdateOrganizationDto {
 }
 
 export class AddMemberDto {
-  @ApiProperty({ description: 'UUID généré par le client' })
+  @ApiProperty({ description: 'UUID généré par le client (pour le membre ou l’invitation)' })
   @IsUUID()
   id!: string;
 
-  @ApiProperty({ description: 'UUID de l’utilisateur à associer' })
+  @ApiPropertyOptional({
+    example: 'comptable@entreprise.ci',
+    description: 'Adresse e-mail du collaborateur à associer ou inviter',
+  })
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @ApiPropertyOptional({
+    example: 'Koné Mariam',
+    description: 'Nom complet du collaborateur (pré-rempli dans l’invitation)',
+  })
+  @IsOptional()
+  @IsString()
+  fullName?: string;
+
+  @ApiPropertyOptional({
+    description: 'Rétrocompatibilité : UUID de l’utilisateur si déjà connu',
+  })
+  @IsOptional()
   @IsUUID()
-  userId!: string;
+  userId?: string;
 
   @ApiProperty({ enum: MEMBERSHIP_ROLES })
   @IsIn(MEMBERSHIP_ROLES)

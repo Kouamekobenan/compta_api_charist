@@ -36,6 +36,30 @@ export interface AddMemberData {
   role: MembershipRole;
 }
 
+export interface OrganizationInvitation {
+  id: string;
+  organizationId: string;
+  email: string;
+  fullName: string | null;
+  role: MembershipRole;
+  status: 'pending' | 'accepted' | 'cancelled' | 'expired';
+  invitedBy: string;
+  expiresAt: string;
+  acceptedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateInvitationData {
+  id?: string;
+  organizationId: string;
+  email: string;
+  fullName?: string | null;
+  role: MembershipRole;
+  tokenHash: string;
+  expiresAt: string;
+}
+
 export interface OrganizationRepositoryPort {
   createWithOwner(
     ctx: UserRequestContext,
@@ -60,6 +84,7 @@ export interface OrganizationRepositoryPort {
     organizationId: string,
     userId: string,
   ): Promise<Membership | null>;
+  findUserIdByEmail(email: string): Promise<string | null>;
   addMember(ctx: UserRequestContext, data: AddMemberData): Promise<Membership>;
   updateMemberRole(
     ctx: UserRequestContext,
@@ -72,6 +97,30 @@ export interface OrganizationRepositoryPort {
     organizationId: string,
     membershipId: string,
   ): Promise<void>;
+
+  // Invitations
+  createInvitation(
+    ctx: UserRequestContext,
+    data: CreateInvitationData,
+  ): Promise<OrganizationInvitation>;
+  listPendingInvitations(
+    ctx: UserRequestContext,
+    organizationId: string,
+  ): Promise<OrganizationInvitation[]>;
+  cancelInvitation(
+    ctx: UserRequestContext,
+    organizationId: string,
+    invitationId: string,
+  ): Promise<void>;
+  findPendingInvitationByTokenHash(
+    tokenHash: string,
+  ): Promise<OrganizationInvitation | null>;
+  acceptInvitationAndAttachMember(params: {
+    invitationId: string;
+    organizationId: string;
+    userId: string;
+    role: MembershipRole;
+  }): Promise<Membership>;
 }
 
 export const ORGANIZATION_REPOSITORY_PORT = Symbol(

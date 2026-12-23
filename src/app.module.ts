@@ -8,6 +8,7 @@ import {
   type AppEnvConfig,
   validateEnv,
 } from './infrastructure/config/env.config.js';
+import { BackgroundJobsService } from './infrastructure/scheduler/background-jobs.service.js';
 import { AdminModule } from './modules/admin/admin.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { CatalogModule } from './modules/catalog/catalog.module.js';
@@ -49,6 +50,7 @@ import { DomainExceptionFilter } from './presentation/filters/domain-exception.f
   controllers: [AppController],
   providers: [
     AppService,
+    BackgroundJobsService,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_FILTER, useClass: DomainExceptionFilter },
   ],
