@@ -31,6 +31,16 @@ const envSchema = z.object({
     .string()
     .default('true')
     .transform((v) => v.toLowerCase() !== 'false'),
+
+  MAIL_HOST: z.string().optional(),
+  MAIL_PORT: z.coerce.number().int().positive().default(587),
+  MAIL_SECURE: z
+    .string()
+    .default('false')
+    .transform((v) => v.toLowerCase() === 'true'),
+  MAIL_USER: z.string().optional(),
+  MAIL_PASS: z.string().optional(),
+  MAIL_FROM: z.string().default('GES_COMPTA <no-reply@ges-compta.ci>'),
 });
 
 export type AppEnvConfig = z.infer<typeof envSchema>;
