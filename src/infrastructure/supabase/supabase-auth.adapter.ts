@@ -10,6 +10,7 @@ import type {
   CreateConfirmedUserWithPinInput,
   LoginWithPinInput,
   MfaEnrollmentResult,
+  PlatformAdminRole,
   RegisterInput,
   ResetPinWithEmailOtpInput,
   VerifyEmailOtpInput,
@@ -309,15 +310,33 @@ export class SupabaseAuthAdapter implements AuthPort {
     const aal = this.extractAalFromJwt(accessToken);
     let verifiedFactorId = this.extractVerifiedTotpFactorId(data.user);
 
-    if (!verifiedFactorId) {
-      const { data: factorsData } = await client.auth.mfa.listFactors();
-      const verifiedTotp = factorsData?.totp?.find(
+    const [factorsResult, adminResult] = await Promise.all([
+      verifiedFactorId ? Promise.resolve(null) : client.auth.mfa.listFactors(),
+      client
+        .from('platform_admins')
+        .select('role, is_active')
+        .eq('user_id', data.user.id)
+        .eq('is_active', true)
+        .maybeSingle<{ role: PlatformAdminRole; is_active: boolean }>(),
+    ]);
+
+    if (!verifiedFactorId && factorsResult?.data?.totp) {
+      const verifiedTotp = factorsResult.data.totp.find(
         (f) => f.status === 'verified',
       );
       verifiedFactorId = verifiedTotp?.id ?? null;
     }
 
-    return this.mapUser(data.user, aal, verifiedFactorId);
+    const isPlatformAdmin = Boolean(adminResult.data?.is_active);
+    const adminRole: PlatformAdminRole | null = isPlatformAdmin
+      ? (adminResult.data?.role ?? 'admin')
+      : null;
+
+    return {
+      ...this.mapUser(data.user, aal, verifiedFactorId),
+      isPlatformAdmin,
+      adminRole,
+    };
   }
 
   async enrollTotpMfa(

@@ -108,13 +108,21 @@ export class AuthController {
   @ApiBearerAuth('supabase-jwt')
   @ApiOperation({
     summary:
-      'Profil de l’utilisateur connecté (inclut aal et factorId TOTP vérifié)',
+      'Profil de l’utilisateur connecté (inclut aal, factorId TOTP, isPlatformAdmin et adminRole)',
   })
   me(@CurrentUser() user: AuthenticatedUser) {
+    const isPlatformAdmin = Boolean(user.isPlatformAdmin);
+    const adminRole = user.adminRole ?? null;
     return {
-      user,
+      user: {
+        ...user,
+        isPlatformAdmin,
+        adminRole,
+      },
       aal: user.aal,
       factorId: user.factorId,
+      isPlatformAdmin,
+      adminRole,
     };
   }
 

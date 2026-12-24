@@ -7,6 +7,8 @@ export interface AuthSession {
   user: AuthenticatedUser;
 }
 
+export type PlatformAdminRole = 'super_admin' | 'admin' | 'support';
+
 export interface AuthenticatedUser {
   id: string;
   email: string | null;
@@ -14,6 +16,8 @@ export interface AuthenticatedUser {
   fullName: string;
   aal: 'aal1' | 'aal2' | null;
   factorId: string | null;
+  isPlatformAdmin?: boolean;
+  adminRole?: PlatformAdminRole | null;
 }
 
 export interface RegisterInput {
