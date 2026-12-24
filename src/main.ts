@@ -20,11 +20,16 @@ async function bootstrap() {
     configService.get('CORS_ORIGINS', { infer: true }) ?? 'http://localhost:3001'
   )
     .split(',')
-    .map((o) => o.trim())
+    .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
   const corsOrigins = Array.from(
-    new Set(['http://localhost:3000', ...configuredOrigins]),
+    new Set([
+      'http://localhost:3000',
+      'http://localhost:3001',
+      'https://compta-wine-three.vercel.app',
+      ...configuredOrigins,
+    ]),
   );
 
   app.enableCors({
@@ -47,6 +52,6 @@ async function bootstrap() {
   setupSwagger(app);
 
   const port = configService.get('PORT', { infer: true }) ?? 3000;
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
 }
 await bootstrap();
