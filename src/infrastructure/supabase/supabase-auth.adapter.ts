@@ -161,27 +161,42 @@ export class SupabaseAuthAdapter implements AuthPort {
     }
   }
 
+  private async verifyEmailOtpWithFallback(email: string, rawToken: string) {
+    const token = rawToken.replace(/\s+/g, '');
+    const anon = this.clientFactory.createAnonClient();
+    const typesToTry = ['email', 'magiclink', 'signup'] as const;
+
+    let lastError: string | undefined;
+    for (const type of typesToTry) {
+      const { data, error } = await anon.auth.verifyOtp({
+        email,
+        token,
+        type,
+      });
+      if (!error && data.user) {
+        return data;
+      }
+      lastError = error?.message;
+    }
+
+    throw new DomainError(
+      'UNAUTHORIZED',
+      lastError ?? 'Code OTP email invalide ou expiré.',
+    );
+  }
+
   async resetPinWithEmailOtp(
     input: ResetPinWithEmailOtpInput,
   ): Promise<AuthSession> {
-    const anon = this.clientFactory.createAnonClient();
-    const { data, error } = await anon.auth.verifyOtp({
-      email: input.email,
-      token: input.otpToken,
-      type: 'email',
-    });
-
-    if (error || !data.user) {
-      throw new DomainError(
-        'UNAUTHORIZED',
-        error?.message ?? 'Code OTP email invalide ou expiré.',
-      );
-    }
+    const data = await this.verifyEmailOtpWithFallback(
+      input.email,
+      input.otpToken,
+    );
 
     const admin = this.serviceClient.getClient();
     const newSecret = this.derivePinSecret(input.email, input.newPin);
     const { error: updateErr } = await admin.auth.admin.updateUserById(
-      data.user.id,
+      data.user!.id,
       { password: newSecret },
     );
     if (updateErr) {
@@ -206,17 +221,15 @@ export class SupabaseAuthAdapter implements AuthPort {
   }
 
   async verifyEmailOtp(input: VerifyEmailOtpInput): Promise<AuthSession> {
-    const client = this.clientFactory.createAnonClient();
-    const { data, error } = await client.auth.verifyOtp({
-      email: input.email,
-      token: input.token,
-      type: 'email',
-    });
+    const data = await this.verifyEmailOtpWithFallback(
+      input.email,
+      input.token,
+    );
 
-    if (error || !data.session || !data.user) {
+    if (!data.session || !data.user) {
       throw new DomainError(
         'UNAUTHORIZED',
-        error?.message ?? 'Code OTP email invalide ou expiré.',
+        'Code OTP email invalide ou expiré.',
       );
     }
 
