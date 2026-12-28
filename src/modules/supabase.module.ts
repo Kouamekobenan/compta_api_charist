@@ -11,6 +11,7 @@ import { CATALOG_REPOSITORY_PORT } from '../application/ports/catalog.repository
 import { INVOICING_REPOSITORY_PORT } from '../application/ports/invoicing.repository.js';
 import { LEDGER_REPOSITORY_PORT } from '../application/ports/ledger.repository.js';
 import { ORGANIZATION_REPOSITORY_PORT } from '../application/ports/organization.repository.js';
+import { PLANNED_EXPENSE_REPOSITORY_PORT } from '../application/ports/planned-expense.repository.js';
 import {
   EMAIL_OUTBOX_WORKER_REPOSITORY_PORT,
   SUBSCRIPTION_REPOSITORY_PORT,
@@ -27,6 +28,7 @@ import { SupabaseCatalogRepository } from '../infrastructure/supabase/repositori
 import { SupabaseInvoicingRepository } from '../infrastructure/supabase/repositories/supabase-invoicing.repository.js';
 import { SupabaseLedgerRepository } from '../infrastructure/supabase/repositories/supabase-ledger.repository.js';
 import { SupabaseOrganizationRepository } from '../infrastructure/supabase/repositories/supabase-organization.repository.js';
+import { SupabasePlannedExpenseRepository } from '../infrastructure/supabase/repositories/supabase-planned-expense.repository.js';
 import {
   SupabaseEmailOutboxWorkerRepository,
   SupabaseSubscriptionRepository,
@@ -59,6 +61,10 @@ import {
     {
       provide: LEDGER_REPOSITORY_PORT,
       useClass: SupabaseLedgerRepository,
+    },
+    {
+      provide: PLANNED_EXPENSE_REPOSITORY_PORT,
+      useClass: SupabasePlannedExpenseRepository,
     },
     {
       provide: SYNC_REPOSITORY_PORT,
@@ -101,6 +107,7 @@ import {
     BUSINESS_TYPES_REPOSITORY_PORT,
     ATTACHMENTS_REPOSITORY_PORT,
     LEDGER_REPOSITORY_PORT,
+    PLANNED_EXPENSE_REPOSITORY_PORT,
     SYNC_REPOSITORY_PORT,
     CATALOG_REPOSITORY_PORT,
     INVOICING_REPOSITORY_PORT,

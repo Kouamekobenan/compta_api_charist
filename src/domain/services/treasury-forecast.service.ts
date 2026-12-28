@@ -1,0 +1,247 @@
+import type { LedgerTransactionForCalc } from '../entities/ledger.entities.js';
+import type { PlannedExpense } from '../entities/planned-expense.entity.js';
+
+export interface PeriodSpendingControl {
+  plannedBudgetXof: number;
+  actualSpentXof: number;
+  remainingXof: number;
+  overrunXof: number;
+  usagePct: number | null;
+  isExceeded: boolean;
+}
+
+export interface TreasuryForecastInput {
+  currentTreasuryXof: number;
+  plannedExpenses: PlannedExpense[];
+  /** Écritures réelles de l'exercice pour comparer Dépensé réel vs Prévu (jour/semaine/mois) */
+  transactions?: LedgerTransactionForCalc[];
+  referenceDateIso?: string; // YYYY-MM-DD, défaut = aujourd'hui UTC
+  horizonDays?: number; // défaut = 30 jours
+}
+
+export interface TreasuryForecastResult {
+  referenceDate: string;
+  horizonDays: number;
+  /** Trésorerie réelle actuelle (issue uniquement des transactions confirmées) */
+  currentTreasuryXof: number;
+  /** Dépenses prévues en retard (due_date < aujourd'hui) */
+  overduePlannedXof: number;
+  overdueCount: number;
+  /** Dépenses prévues pour aujourd'hui */
+  dueTodayXof: number;
+  dueTodayCount: number;
+  /** Dépenses prévues sur les 7 prochains jours (incluant aujourd'hui) */
+  dueNext7DaysXof: number;
+  dueNext7DaysCount: number;
+  /** Total des engagements prévus (en retard + jusqu'à horizonDays) */
+  committedWithinHorizonXof: number;
+  /** Vrai solde disponible = trésorerie réelle − engagements prévus dans l'horizon */
+  projectedAvailableXof: number;
+  /** Alerte de tension si le disponible projeté devient négatif */
+  hasTreasuryTension: boolean;
+  tensionShortfallXof: number;
+  /** Contrôle des plafonds de dépenses (Jour / Semaine / Mois) */
+  spendingControl: {
+    today: PeriodSpendingControl;
+    week: PeriodSpendingControl;
+    month: PeriodSpendingControl;
+    /** true si un budget (jour, semaine ou mois) est dépassé ou tension trésorerie -> déclenche le clignotement UI */
+    shouldBlinkAlert: boolean;
+    alertMessages: string[];
+  };
+  /** Suivi budgétaire Prévu vs Réel sur les dépenses déjà confirmées */
+  budgetTracking: {
+    confirmedCount: number;
+    totalPlannedOfConfirmedXof: number;
+    totalActualOfConfirmedXof: number;
+    /** actual - planned : positif = dépassement, négatif = économie */
+    varianceXof: number;
+  };
+}
+
+/**
+ * Service de prévision de trésorerie (Trésorerie réelle vs Dépenses prévisionnelles).
+ * Pure TypeScript — zéro import NestJS ou Supabase.
+ */
+export class TreasuryForecastService {
+  calculate(input: TreasuryForecastInput): TreasuryForecastResult {
+    const todayIso =
+      input.referenceDateIso ?? new Date().toISOString().slice(0, 10);
+    const horizonDays = Math.min(Math.max(input.horizonDays ?? 30, 1), 365);
+
+    const addDays = (baseIso: string, days: number): string => {
+      const [y, m, d] = baseIso.split('-').map((n) => Number.parseInt(n, 10));
+      const dt = new Date(Date.UTC(y, m - 1, d + days));
+      return dt.toISOString().slice(0, 10);
+    };
+
+    const in7DaysIso = addDays(todayIso, 7);
+    const horizonEndIso = addDays(todayIso, horizonDays);
+
+    let overduePlannedXof = 0;
+    let overdueCount = 0;
+    let dueTodayXof = 0;
+    let dueTodayCount = 0;
+    let dueNext7DaysXof = 0;
+    let dueNext7DaysCount = 0;
+    let committedWithinHorizonXof = 0;
+
+    let confirmedCount = 0;
+    let totalPlannedOfConfirmedXof = 0;
+    let totalActualOfConfirmedXof = 0;
+
+    for (const item of input.plannedExpenses) {
+      if (item.deletedAt) continue;
+
+      if (item.status === 'confirmed') {
+        confirmedCount += 1;
+        totalPlannedOfConfirmedXof += item.plannedAmountXof;
+        totalActualOfConfirmedXof +=
+          item.actualAmountXof ?? item.plannedAmountXof;
+        continue;
+      }
+
+      if (item.status !== 'planned') continue;
+
+      if (item.dueDate < todayIso) {
+        overduePlannedXof += item.plannedAmountXof;
+        overdueCount += 1;
+      } else if (item.dueDate === todayIso) {
+        dueTodayXof += item.plannedAmountXof;
+        dueTodayCount += 1;
+      }
+
+      if (item.dueDate >= todayIso && item.dueDate <= in7DaysIso) {
+        dueNext7DaysXof += item.plannedAmountXof;
+        dueNext7DaysCount += 1;
+      }
+
+      if (item.dueDate <= horizonEndIso) {
+        committedWithinHorizonXof += item.plannedAmountXof;
+      }
+    }
+
+    const projectedAvailableXof =
+      input.currentTreasuryXof - committedWithinHorizonXof;
+    const hasTreasuryTension = projectedAvailableXof < 0;
+
+    // --- Contrôle de dépassement Jour / Semaine / Mois ---
+    const [refY, refM, refD] = todayIso
+      .split('-')
+      .map((n) => Number.parseInt(n, 10));
+    const refUtc = new Date(Date.UTC(refY, refM - 1, refD));
+    // Semaine ISO : lundi -> dimanche
+    const dayOfWeek = (refUtc.getUTCDay() + 6) % 7; // 0=Lundi .. 6=Dimanche
+    const weekStartIso = addDays(todayIso, -dayOfWeek);
+    const weekEndIso = addDays(weekStartIso, 6);
+    const monthPrefix = todayIso.slice(0, 7);
+
+    const activePlanned = input.plannedExpenses.filter(
+      (p) => !p.deletedAt && p.status !== 'cancelled',
+    );
+    const realExpenses = (input.transactions ?? []).filter(
+      (t) =>
+        t.direction === 'out' &&
+        t.accountNature !== 'transfer' &&
+        Boolean(t.entryDate),
+    );
+
+    const buildPeriodControl = (
+      inPlannedPeriod: (dueDate: string) => boolean,
+      inTxPeriod: (entryDate: string) => boolean,
+    ): PeriodSpendingControl => {
+      const plannedBudgetXof = activePlanned
+        .filter((p) => inPlannedPeriod(p.dueDate))
+        .reduce((sum, p) => sum + p.plannedAmountXof, 0);
+
+      const actualSpentXof = realExpenses
+        .filter((t) => inTxPeriod(t.entryDate!))
+        .reduce((sum, t) => sum + t.amountXof, 0);
+
+      const overrunXof =
+        plannedBudgetXof > 0 && actualSpentXof > plannedBudgetXof
+          ? actualSpentXof - plannedBudgetXof
+          : 0;
+      const remainingXof = Math.max(0, plannedBudgetXof - actualSpentXof);
+      const usagePct =
+        plannedBudgetXof > 0
+          ? Math.round((actualSpentXof / plannedBudgetXof) * 1000) / 10
+          : null;
+
+      return {
+        plannedBudgetXof,
+        actualSpentXof,
+        remainingXof,
+        overrunXof,
+        usagePct,
+        isExceeded: overrunXof > 0,
+      };
+    };
+
+    const todayControl = buildPeriodControl(
+      (d) => d === todayIso,
+      (d) => d === todayIso,
+    );
+    const weekControl = buildPeriodControl(
+      (d) => d >= weekStartIso && d <= weekEndIso,
+      (d) => d >= weekStartIso && d <= weekEndIso,
+    );
+    const monthControl = buildPeriodControl(
+      (d) => d.startsWith(monthPrefix),
+      (d) => d.startsWith(monthPrefix),
+    );
+
+    const alertMessages: string[] = [];
+    if (todayControl.isExceeded) {
+      alertMessages.push(
+        `Dépassement journalier : ${todayControl.actualSpentXof} XOF dépensés pour ${todayControl.plannedBudgetXof} XOF prévus aujourd'hui (+${todayControl.overrunXof} XOF).`,
+      );
+    }
+    if (weekControl.isExceeded) {
+      alertMessages.push(
+        `Dépassement hebdomadaire : ${weekControl.actualSpentXof} XOF dépensés pour ${weekControl.plannedBudgetXof} XOF prévus cette semaine (+${weekControl.overrunXof} XOF).`,
+      );
+    }
+    if (monthControl.isExceeded) {
+      alertMessages.push(
+        `Dépassement mensuel : ${monthControl.actualSpentXof} XOF dépensés pour ${monthControl.plannedBudgetXof} XOF prévus ce mois (+${monthControl.overrunXof} XOF).`,
+      );
+    }
+    if (hasTreasuryTension) {
+      alertMessages.push(
+        `Tension de trésorerie : il manque ${Math.abs(projectedAvailableXof)} XOF pour couvrir les dépenses prévues sur ${horizonDays} jours.`,
+      );
+    }
+
+    return {
+      referenceDate: todayIso,
+      horizonDays,
+      currentTreasuryXof: input.currentTreasuryXof,
+      overduePlannedXof,
+      overdueCount,
+      dueTodayXof,
+      dueTodayCount,
+      dueNext7DaysXof,
+      dueNext7DaysCount,
+      committedWithinHorizonXof,
+      projectedAvailableXof,
+      hasTreasuryTension,
+      tensionShortfallXof: hasTreasuryTension
+        ? Math.abs(projectedAvailableXof)
+        : 0,
+      spendingControl: {
+        today: todayControl,
+        week: weekControl,
+        month: monthControl,
+        shouldBlinkAlert: alertMessages.length > 0,
+        alertMessages,
+      },
+      budgetTracking: {
+        confirmedCount,
+        totalPlannedOfConfirmedXof,
+        totalActualOfConfirmedXof,
+        varianceXof: totalActualOfConfirmedXof - totalPlannedOfConfirmedXof,
+      },
+    };
+  }
+}

@@ -19,7 +19,10 @@ export interface SupportBalanceSummary {
 }
 
 export interface SmtAlert {
-  code: 'NEGATIVE_SUPPORT_BALANCE' | 'BALANCE_SHEET_MISMATCH';
+  code:
+    | 'NEGATIVE_SUPPORT_BALANCE'
+    | 'BALANCE_SHEET_MISMATCH'
+    | 'PLANNED_BUDGET_EXCEEDED';
   severity: 'warning' | 'error';
   message: string;
   details?: Record<string, unknown>;

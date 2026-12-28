@@ -11,6 +11,7 @@ export const SYNCABLE_ENTITY_TYPES = [
   'transactions',
   'transfers',
   'inventories',
+  'planned_expenses',
   'products',
   'stock_movements',
   'customers',
