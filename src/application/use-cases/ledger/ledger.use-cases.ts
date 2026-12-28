@@ -35,6 +35,7 @@ import type {
   CreateTransferInput,
   LedgerRepositoryPort,
   ListTransactionsFilter,
+  UpdatePaymentSupportInput,
   UpsertInventoryInput,
   UpsertOpeningBalanceInput,
 } from '../../ports/ledger.repository.js';
@@ -140,6 +141,89 @@ export class LedgerUseCases {
       name: input.name.trim(),
       type: input.type,
       allowNegative: input.type === 'cash' ? false : input.allowNegative,
+    });
+  }
+
+  async updatePaymentSupport(
+    ctx: UserRequestContext,
+    organizationId: string,
+    supportId: string,
+    patch: UpdatePaymentSupportInput,
+  ): Promise<PaymentSupport> {
+    const validOrgId = assertValidUuid(organizationId, 'organizationId');
+    const validSupportId = assertValidUuid(supportId, 'supportId');
+
+    const existing = await this.ledgerRepo.findPaymentSupportById(
+      ctx,
+      validOrgId,
+      validSupportId,
+    );
+    if (!existing) {
+      throw new DomainError('NOT_FOUND', 'Support de paiement introuvable.');
+    }
+    if (existing.type === 'cash' && patch.allowNegative === true) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        'Une caisse ne peut jamais autoriser de solde négatif.',
+      );
+    }
+
+    return this.ledgerRepo.updatePaymentSupport(
+      ctx,
+      validOrgId,
+      validSupportId,
+      {
+        ...patch,
+        ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+      },
+    );
+  }
+
+  async deletePaymentSupport(
+    ctx: UserRequestContext,
+    organizationId: string,
+    supportId: string,
+  ): Promise<void> {
+    const validOrgId = assertValidUuid(organizationId, 'organizationId');
+    const validSupportId = assertValidUuid(supportId, 'supportId');
+
+    const existing = await this.ledgerRepo.findPaymentSupportById(
+      ctx,
+      validOrgId,
+      validSupportId,
+    );
+    if (!existing) {
+      throw new DomainError('NOT_FOUND', 'Support de paiement introuvable.');
+    }
+
+    const txCount = await this.ledgerRepo.countTransactionsForSupport(
+      ctx,
+      validOrgId,
+      validSupportId,
+    );
+    if (txCount > 0) {
+      throw new DomainError(
+        'UNPROCESSABLE_ENTITY',
+        `Impossible de supprimer "${existing.name}" car ${txCount} écriture(s) comptable(s) y sont rattachées. Désactivez-le plutôt (isActive: false) pour préserver votre historique SMT.`,
+      );
+    }
+
+    await this.ledgerRepo.softDeletePaymentSupport(
+      ctx,
+      validOrgId,
+      validSupportId,
+    );
+
+    await this.auditLogRepo.record(ctx, {
+      actorId: ctx.userId,
+      actorRole: 'owner',
+      organizationId: validOrgId,
+      action: 'payment_support.deleted',
+      resourceType: 'payment_support',
+      resourceId: validSupportId,
+      metadata: { name: existing.name, type: existing.type },
+      ipAddress: ctx.ipAddress,
+      userAgent: ctx.userAgent,
     });
   }
 

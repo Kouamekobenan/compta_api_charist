@@ -33,6 +33,12 @@ export interface CreatePaymentSupportInput {
   allowNegative: boolean;
 }
 
+export interface UpdatePaymentSupportInput {
+  name?: string;
+  allowNegative?: boolean;
+  isActive?: boolean;
+}
+
 export interface CreateFiscalYearInput {
   id: string;
   organizationId: string;
@@ -139,6 +145,22 @@ export interface LedgerRepositoryPort {
     ctx: UserRequestContext,
     input: CreatePaymentSupportInput,
   ): Promise<PaymentSupport>;
+  updatePaymentSupport(
+    ctx: UserRequestContext,
+    organizationId: string,
+    supportId: string,
+    patch: UpdatePaymentSupportInput,
+  ): Promise<PaymentSupport>;
+  countTransactionsForSupport(
+    ctx: UserRequestContext,
+    organizationId: string,
+    supportId: string,
+  ): Promise<number>;
+  softDeletePaymentSupport(
+    ctx: UserRequestContext,
+    organizationId: string,
+    supportId: string,
+  ): Promise<void>;
 
   // Fiscal years & opening balances
   listFiscalYears(

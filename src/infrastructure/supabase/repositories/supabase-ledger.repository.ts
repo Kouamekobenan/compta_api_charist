@@ -7,6 +7,7 @@ import type {
   CreateTransferInput,
   LedgerRepositoryPort,
   ListTransactionsFilter,
+  UpdatePaymentSupportInput,
   UpsertInventoryInput,
   UpsertOpeningBalanceInput,
 } from '../../../application/ports/ledger.repository.js';
@@ -281,6 +282,73 @@ export class SupabaseLedgerRepository implements LedgerRepositoryPort {
       );
     }
     return this.mapSupport(data);
+  }
+
+  async updatePaymentSupport(
+    ctx: UserRequestContext,
+    organizationId: string,
+    supportId: string,
+    patch: UpdatePaymentSupportInput,
+  ): Promise<PaymentSupport> {
+    const client = this.clientFactory.createForUser(ctx.accessToken);
+    const payload: Record<string, unknown> = {};
+    if (patch.name !== undefined) payload['name'] = patch.name;
+    if (patch.allowNegative !== undefined) {
+      payload['allow_negative'] = patch.allowNegative;
+    }
+    if (patch.isActive !== undefined) payload['is_active'] = patch.isActive;
+
+    const { data, error } = await client
+      .from('payment_supports')
+      .update(payload)
+      .eq('organization_id', organizationId)
+      .eq('id', supportId)
+      .is('deleted_at', null)
+      .select('*')
+      .single<PaymentSupportRow>();
+
+    if (error || !data) {
+      throw new DomainError(
+        'FORBIDDEN',
+        error?.message ?? 'Impossible de modifier le support de paiement.',
+      );
+    }
+    return this.mapSupport(data);
+  }
+
+  async countTransactionsForSupport(
+    ctx: UserRequestContext,
+    organizationId: string,
+    supportId: string,
+  ): Promise<number> {
+    const client = this.clientFactory.createForUser(ctx.accessToken);
+    const { count, error } = await client
+      .from('transactions')
+      .select('id', { count: 'exact', head: true })
+      .eq('organization_id', organizationId)
+      .eq('payment_support_id', supportId)
+      .is('deleted_at', null);
+
+    if (error) throw new DomainError('EXTERNAL_SERVICE_ERROR', error.message);
+    return count ?? 0;
+  }
+
+  async softDeletePaymentSupport(
+    ctx: UserRequestContext,
+    organizationId: string,
+    supportId: string,
+  ): Promise<void> {
+    const client = this.clientFactory.createForUser(ctx.accessToken);
+    const { error } = await client
+      .from('payment_supports')
+      .update({
+        is_active: false,
+        deleted_at: new Date().toISOString(),
+      })
+      .eq('organization_id', organizationId)
+      .eq('id', supportId);
+
+    if (error) throw new DomainError('FORBIDDEN', error.message);
   }
 
   // --- Fiscal years & opening balances ---

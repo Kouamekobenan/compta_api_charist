@@ -58,6 +58,24 @@ export class CreatePaymentSupportDto {
   allowNegative?: boolean;
 }
 
+export class UpdatePaymentSupportDto {
+  @ApiPropertyOptional({ example: 'Wave Boutique' })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  name?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  allowNegative?: boolean;
+
+  @ApiPropertyOptional({ description: 'Passer à false pour désactiver un support ayant déjà des écritures' })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
 export class CreateFiscalYearDto {
   @ApiProperty()
   @IsUUID()

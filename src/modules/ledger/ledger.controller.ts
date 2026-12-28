@@ -1,8 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
+  Patch,
   Post,
   Put,
   Query,
@@ -26,6 +30,7 @@ import {
   CreateTransactionDto,
   CreateTransferDto,
   ReverseTransactionDto,
+  UpdatePaymentSupportDto,
   UpsertInventoryDto,
   UpsertOpeningBalanceDto,
 } from './ledger.dto.js';
@@ -94,6 +99,40 @@ export class LedgerController {
       type: dto.type,
       allowNegative: dto.allowNegative ?? false,
     });
+  }
+
+  @Patch('payment-supports/:supportId')
+  @OrgRoles('owner')
+  @ApiOperation({
+    summary:
+      'Modifier ou désactiver (isActive: false) un support de paiement — owner uniquement',
+  })
+  updateSupport(
+    @CurrentUserContext() ctx: UserRequestContext,
+    @Param('orgId') orgId: string,
+    @Param('supportId') supportId: string,
+    @Body() dto: UpdatePaymentSupportDto,
+  ) {
+    return this.ledgerUseCases.updatePaymentSupport(ctx, orgId, supportId, {
+      name: dto.name,
+      allowNegative: dto.allowNegative,
+      isActive: dto.isActive,
+    });
+  }
+
+  @Delete('payment-supports/:supportId')
+  @OrgRoles('owner')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary:
+      'Supprimer logiquement un support de paiement sans écritures — owner uniquement',
+  })
+  deleteSupport(
+    @CurrentUserContext() ctx: UserRequestContext,
+    @Param('orgId') orgId: string,
+    @Param('supportId') supportId: string,
+  ) {
+    return this.ledgerUseCases.deletePaymentSupport(ctx, orgId, supportId);
   }
 
   // --- Exercices & situation d'ouverture ---
