@@ -224,4 +224,49 @@ describe('PlannedExpenseUseCases & TreasuryForecastService', () => {
       /Dépassement journalier/i,
     );
   });
+
+  it('ne déclenche PAS de fausse alerte (shouldBlinkAlert: false) avec 150 000 FCFA dépensés hier et une dépense journalière de 5 000 FCFA créée aujourd’hui', () => {
+    const forecast = new TreasuryForecastService().calculate({
+      currentTreasuryXof: 500_000,
+      referenceDateIso: '2026-12-28', // Lundi -> 4 jours restants en décembre (28, 29, 30, 31) et 7 jours dans la semaine
+      horizonDays: 30,
+      plannedExpenses: [
+        makePlanned({
+          id: 'daily-5k',
+          dueDate: '2026-12-28',
+          plannedAmountXof: 5_000,
+          recurrence: 'daily',
+          status: 'planned',
+        }),
+      ],
+      transactions: [
+        {
+          id: 'tx-yesterday',
+          entryDate: '2026-12-27',
+          paymentSupportId: SUP_ID,
+          direction: 'out',
+          amountXof: 150_000,
+          accountNature: 'expense',
+          smtCode: '60',
+        },
+      ],
+    });
+
+    expect(forecast.spendingControl.today.plannedBudgetXof).toBe(5_000);
+    expect(forecast.spendingControl.today.actualSpentXof).toBe(0);
+    expect(forecast.spendingControl.today.isExceeded).toBe(false);
+
+    // Projection daily sur la semaine (7 jours : 28 déc -> 3 jan) = 35 000
+    expect(forecast.spendingControl.week.plannedBudgetXof).toBe(35_000);
+    expect(forecast.spendingControl.week.actualSpentXof).toBe(0);
+    expect(forecast.spendingControl.week.isExceeded).toBe(false);
+
+    // Projection daily sur le mois (28, 29, 30, 31 déc = 4 jours) = 20 000 ; les 150 000 d'hier ne sont pas comptés !
+    expect(forecast.spendingControl.month.plannedBudgetXof).toBe(20_000);
+    expect(forecast.spendingControl.month.actualSpentXof).toBe(0);
+    expect(forecast.spendingControl.month.isExceeded).toBe(false);
+
+    expect(forecast.spendingControl.shouldBlinkAlert).toBe(false);
+    expect(forecast.spendingControl.alertMessages).toHaveLength(0);
+  });
 });

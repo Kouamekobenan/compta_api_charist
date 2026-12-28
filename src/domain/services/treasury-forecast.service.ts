@@ -1,5 +1,8 @@
 import type { LedgerTransactionForCalc } from '../entities/ledger.entities.js';
-import type { PlannedExpense } from '../entities/planned-expense.entity.js';
+import {
+  computeNextDueDate,
+  type PlannedExpense,
+} from '../entities/planned-expense.entity.js';
 
 export interface PeriodSpendingControl {
   plannedBudgetXof: number;
@@ -134,7 +137,10 @@ export class TreasuryForecastService {
     const dayOfWeek = (refUtc.getUTCDay() + 6) % 7; // 0=Lundi .. 6=Dimanche
     const weekStartIso = addDays(todayIso, -dayOfWeek);
     const weekEndIso = addDays(weekStartIso, 6);
-    const monthPrefix = todayIso.slice(0, 7);
+    const monthStartIso = `${todayIso.slice(0, 7)}-01`;
+    const monthEndIso = new Date(Date.UTC(refY, refM, 0))
+      .toISOString()
+      .slice(0, 10);
 
     const activePlanned = input.plannedExpenses.filter(
       (p) => !p.deletedAt && p.status !== 'cancelled',
@@ -146,16 +152,82 @@ export class TreasuryForecastService {
         Boolean(t.entryDate),
     );
 
-    const buildPeriodControl = (
-      inPlannedPeriod: (dueDate: string) => boolean,
-      inTxPeriod: (entryDate: string) => boolean,
-    ): PeriodSpendingControl => {
-      const plannedBudgetXof = activePlanned
-        .filter((p) => inPlannedPeriod(p.dueDate))
-        .reduce((sum, p) => sum + p.plannedAmountXof, 0);
+    /**
+     * Projette les occurrences d'une dépense prévue dans [periodStartIso, periodEndIso].
+     * - Une dépense déjà `confirmed` ou `recurrence === 'none'` compte pour sa seule `dueDate`
+     *   (évite tout double comptage puisque la confirmation crée déjà l'occurrence suivante).
+     * - Une dépense `planned` récurrente (`daily`, `weekly`, `monthly`, etc.) est projetée
+     *   sur toute la période en respectant `dueDate` et `recurrenceEndDate`.
+     */
+    const countOccurrencesInRange = (
+      item: PlannedExpense,
+      periodStartIso: string,
+      periodEndIso: string,
+    ): { count: number; firstOccurrenceIso: string | null } => {
+      if (item.status === 'confirmed' || item.recurrence === 'none') {
+        const inside =
+          item.dueDate >= periodStartIso && item.dueDate <= periodEndIso;
+        return {
+          count: inside ? 1 : 0,
+          firstOccurrenceIso: inside ? item.dueDate : null,
+        };
+      }
 
+      let count = 0;
+      let firstOccurrenceIso: string | null = null;
+      let cursor: string | null = item.dueDate;
+      let guard = 0;
+
+      while (cursor && cursor <= periodEndIso && guard < 366) {
+        if (item.recurrenceEndDate && cursor > item.recurrenceEndDate) {
+          break;
+        }
+        if (cursor >= periodStartIso) {
+          count += 1;
+          if (!firstOccurrenceIso) {
+            firstOccurrenceIso = cursor;
+          }
+        }
+        cursor = computeNextDueDate(cursor, item.recurrence);
+        guard += 1;
+      }
+
+      return { count, firstOccurrenceIso };
+    };
+
+    const buildPeriodControl = (
+      periodStartIso: string,
+      periodEndIso: string,
+    ): PeriodSpendingControl => {
+      let plannedBudgetXof = 0;
+      let earliestBudgetDateIso: string | null = null;
+
+      for (const item of activePlanned) {
+        const { count, firstOccurrenceIso } = countOccurrencesInRange(
+          item,
+          periodStartIso,
+          periodEndIso,
+        );
+        if (count > 0) {
+          plannedBudgetXof += count * item.plannedAmountXof;
+          if (
+            firstOccurrenceIso &&
+            (!earliestBudgetDateIso ||
+              firstOccurrenceIso < earliestBudgetDateIso)
+          ) {
+            earliestBudgetDateIso = firstOccurrenceIso;
+          }
+        }
+      }
+
+      // Ne compare les dépenses réelles qu'à partir de la 1re date couverte par le budget
+      // sur la période, afin qu'un historique antérieur ne provoque pas de faux positif.
+      const effectiveStartIso = earliestBudgetDateIso ?? periodStartIso;
       const actualSpentXof = realExpenses
-        .filter((t) => inTxPeriod(t.entryDate!))
+        .filter(
+          (t) =>
+            t.entryDate! >= effectiveStartIso && t.entryDate! <= periodEndIso,
+        )
         .reduce((sum, t) => sum + t.amountXof, 0);
 
       const overrunXof =
@@ -178,18 +250,9 @@ export class TreasuryForecastService {
       };
     };
 
-    const todayControl = buildPeriodControl(
-      (d) => d === todayIso,
-      (d) => d === todayIso,
-    );
-    const weekControl = buildPeriodControl(
-      (d) => d >= weekStartIso && d <= weekEndIso,
-      (d) => d >= weekStartIso && d <= weekEndIso,
-    );
-    const monthControl = buildPeriodControl(
-      (d) => d.startsWith(monthPrefix),
-      (d) => d.startsWith(monthPrefix),
-    );
+    const todayControl = buildPeriodControl(todayIso, todayIso);
+    const weekControl = buildPeriodControl(weekStartIso, weekEndIso);
+    const monthControl = buildPeriodControl(monthStartIso, monthEndIso);
 
     const alertMessages: string[] = [];
     if (todayControl.isExceeded) {
