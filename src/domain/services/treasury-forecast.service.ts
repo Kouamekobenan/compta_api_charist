@@ -3,6 +3,7 @@ import {
   computeNextDueDate,
   type PlannedExpense,
 } from '../entities/planned-expense.entity.js';
+import type { EffectiveSpendingLimits } from '../entities/spending-limits.entity.js';
 
 export interface PeriodSpendingControl {
   plannedBudgetXof: number;
@@ -16,8 +17,10 @@ export interface PeriodSpendingControl {
 export interface TreasuryForecastInput {
   currentTreasuryXof: number;
   plannedExpenses: PlannedExpense[];
-  /** Écritures réelles de l'exercice pour comparer Dépensé réel vs Prévu (jour/semaine/mois) */
+  /** Écritures réelles de l'exercice pour comparer Dépensé réel vs Plafond/Prévu (jour/semaine/mois) */
   transactions?: LedgerTransactionForCalc[];
+  /** Plafonds de dépenses (organization_spending_limits) prioritaires pour spendingControl */
+  spendingLimits?: EffectiveSpendingLimits | null;
   referenceDateIso?: string; // YYYY-MM-DD, défaut = aujourd'hui UTC
   horizonDays?: number; // défaut = 30 jours
 }
@@ -198,7 +201,36 @@ export class TreasuryForecastService {
     const buildPeriodControl = (
       periodStartIso: string,
       periodEndIso: string,
+      explicitLimitXof: number,
     ): PeriodSpendingControl => {
+      // Priorité aux plafonds explicites (organization_spending_limits) lorsqu'ils sont définis (> 0)
+      if (explicitLimitXof > 0) {
+        const actualSpentXof = realExpenses
+          .filter(
+            (t) =>
+              t.entryDate! >= periodStartIso && t.entryDate! <= periodEndIso,
+          )
+          .reduce((sum, t) => sum + t.amountXof, 0);
+
+        const overrunXof =
+          actualSpentXof > explicitLimitXof
+            ? actualSpentXof - explicitLimitXof
+            : 0;
+        const remainingXof = Math.max(0, explicitLimitXof - actualSpentXof);
+        const usagePct =
+          Math.round((actualSpentXof / explicitLimitXof) * 1000) / 10;
+
+        return {
+          plannedBudgetXof: explicitLimitXof,
+          actualSpentXof,
+          remainingXof,
+          overrunXof,
+          usagePct,
+          isExceeded: overrunXof > 0,
+        };
+      }
+
+      // Fallback sur les dépenses prévisionnelles si aucun plafond explicite n'est défini
       let plannedBudgetXof = 0;
       let earliestBudgetDateIso: string | null = null;
 
@@ -250,9 +282,22 @@ export class TreasuryForecastService {
       };
     };
 
-    const todayControl = buildPeriodControl(todayIso, todayIso);
-    const weekControl = buildPeriodControl(weekStartIso, weekEndIso);
-    const monthControl = buildPeriodControl(monthStartIso, monthEndIso);
+    const lim = input.spendingLimits;
+    const todayControl = buildPeriodControl(
+      todayIso,
+      todayIso,
+      lim?.effectiveDailyLimitXof ?? 0,
+    );
+    const weekControl = buildPeriodControl(
+      weekStartIso,
+      weekEndIso,
+      lim?.effectiveWeeklyLimitXof ?? 0,
+    );
+    const monthControl = buildPeriodControl(
+      monthStartIso,
+      monthEndIso,
+      lim?.effectiveMonthlyLimitXof ?? 0,
+    );
 
     const alertMessages: string[] = [];
     if (todayControl.isExceeded) {

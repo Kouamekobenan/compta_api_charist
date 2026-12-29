@@ -22,6 +22,8 @@ import type {
   PlannedExpenseRepositoryPort,
   UpdatePlannedExpenseInput,
 } from '../../ports/planned-expense.repository.js';
+import type { SpendingLimitsRepositoryPort } from '../../ports/spending-limits.repository.js';
+import { computeEffectiveSpendingLimits } from '../../../domain/entities/spending-limits.entity.js';
 import type { LedgerUseCases } from './ledger.use-cases.js';
 
 export type PlannedExpensePeriodFilter =
@@ -57,6 +59,7 @@ export class PlannedExpenseUseCases {
     private readonly auditLogRepo: AuditLogRepositoryPort,
     private readonly forecastService: TreasuryForecastService = new TreasuryForecastService(),
     private readonly ledgerRepo?: LedgerRepositoryPort,
+    private readonly spendingLimitsRepo?: SpendingLimitsRepositoryPort,
   ) {}
 
   async list(
@@ -356,7 +359,7 @@ export class PlannedExpenseUseCases {
     const validOrgId = assertValidUuid(organizationId, 'organizationId');
     const validFyId = assertValidUuid(fiscalYearId, 'fiscalYearId');
 
-    const [summary, plannedExpenses, transactions] = await Promise.all([
+    const [summary, plannedExpenses, transactions, rawLimits] = await Promise.all([
       this.ledgerUseCases.getFiscalYearSummary(ctx, validOrgId, validFyId),
       this.repo.list(ctx, validOrgId, { fiscalYearId: validFyId }),
       this.ledgerRepo
@@ -366,12 +369,22 @@ export class PlannedExpenseUseCases {
             validFyId,
           )
         : Promise.resolve([]),
+      this.spendingLimitsRepo
+        ? this.spendingLimitsRepo
+            .findByOrganizationId(ctx, validOrgId)
+            .catch(() => null)
+        : Promise.resolve(null),
     ]);
+
+    const spendingLimits = rawLimits
+      ? computeEffectiveSpendingLimits(rawLimits)
+      : null;
 
     return this.forecastService.calculate({
       currentTreasuryXof: summary.closingTreasuryXof,
       plannedExpenses,
       transactions,
+      spendingLimits,
       horizonDays,
     });
   }
